@@ -1,4 +1,5 @@
 import { Currency, NativeCurrency, Percent, Token } from '@uniswap/sdk-core'
+import { TESTNET_CHAIN_IDS } from 'constants/chains'
 import { WRAPPED_NATIVE_CURRENCY, nativeOnChain } from 'constants/tokens'
 import JSBI from 'jsbi'
 import { XSwapChain, XSwapQuote, XSwapRouteDestination, XSwapToken, XSwapTokenRef } from 'state/xswap/types'
@@ -305,12 +306,17 @@ export function xswapQuoteRecipient(recipient?: string, swapper?: string): strin
   return recipient && !isSameXSwapAddress(recipient, swapper) ? recipient : undefined
 }
 
-// XGate runs on testnets only for now: every order's message is on LayerZero Scan's testnet site.
-const LAYERZERO_SCAN_URL = 'https://testnet.layerzeroscan.com'
+const LAYERZERO_SCAN_URL = 'https://layerzeroscan.com'
+const LAYERZERO_SCAN_TESTNET_URL = 'https://testnet.layerzeroscan.com'
 
-/** LayerZero Scan link of an XGate or Stargate order's message (`lzGuid`). */
-export function layerZeroScanUrl(guid: string): string {
-  return `${LAYERZERO_SCAN_URL}/tx/${guid}`
+/**
+ * LayerZero Scan link of an XGate or Stargate order's message (`lzGuid`). A message never crosses between mainnet and
+ * testnet, so the order is on the testnet site when either of its chains is a testnet, else on the mainnet site.
+ */
+export function layerZeroScanUrl(guid: string, srcChainId: number, dstChainId?: number): string {
+  const testnetChainIds: number[] = TESTNET_CHAIN_IDS
+  const isTestnet = [srcChainId, dstChainId].some((id) => id !== undefined && testnetChainIds.includes(id))
+  return `${isTestnet ? LAYERZERO_SCAN_TESTNET_URL : LAYERZERO_SCAN_URL}/tx/${guid}`
 }
 
 /** `0x1234…abcd`. */

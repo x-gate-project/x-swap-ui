@@ -461,8 +461,14 @@ describe('xswapNativeValue / xswapBridgeNativeFee', () => {
 })
 
 describe('layerZeroScanUrl', () => {
-  it('links the message on the testnet site', () => {
-    expect(layerZeroScanUrl('0xabc')).toBe('https://testnet.layerzeroscan.com/tx/0xabc')
+  it('links a testnet message on the testnet site', () => {
+    expect(layerZeroScanUrl('0xabc', 11155111, 10081)).toBe('https://testnet.layerzeroscan.com/tx/0xabc')
+    expect(layerZeroScanUrl('0xabc', 84532)).toBe('https://testnet.layerzeroscan.com/tx/0xabc')
+  })
+
+  it('links a mainnet message on the mainnet site', () => {
+    expect(layerZeroScanUrl('0xabc', 1, 81)).toBe('https://layerzeroscan.com/tx/0xabc')
+    expect(layerZeroScanUrl('0xabc', 8453)).toBe('https://layerzeroscan.com/tx/0xabc')
   })
 })
 
