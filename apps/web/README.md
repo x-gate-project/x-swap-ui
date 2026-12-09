@@ -50,6 +50,19 @@ yarn web e2e:install # once
 yarn web e2e
 ```
 
+## Builds
+
+| Command | Used by | Env files, first wins |
+|---|---|---|
+| `yarn build`, `yarn build:production` | Vercel (Preview and Production) | Vercel project env, `.env.production`, `.env` |
+| `yarn build:testnet` | testnet VM, served by the nginx gateway | `.env.testnet`, `.env`, then the rest as for `yarn build` |
+
+`.env.production` points the Uniswap backend (`REACT_APP_AWS_API_ENDPOINT`, `REACT_APP_UNISWAP_BASE_API_URL`,
+`REACT_APP_UNISWAP_GATEWAY_DNS`) at the same-origin proxies in `api/uniswap`. Only Vercel serves those functions, so
+`.env.testnet` points the testnet build at the Uniswap gateway directly and also sets the x-swap API and RPC values the
+testnet needs. An untracked `.env.local` overrides `.env.production` in `yarn build`, so do not keep one in a checkout
+you build for Vercel.
+
 ## App RPC
 
 The app reads each chain from the `appOnly` RPCs in `packages/uniswap/src/constants/chains.ts`, most of which need
