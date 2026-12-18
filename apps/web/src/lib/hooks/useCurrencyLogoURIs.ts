@@ -23,6 +23,7 @@ export function getNativeLogoURI(chainId: InterfaceChainId = UniverseChainId.Mai
     case UniverseChainId.Avalanche:
       return AvaxLogo
     case UniverseChainId.JocTestnet:
+    case UniverseChainId.JocSandbox:
       return JoctLogo
     case UniverseChainId.JocMainnet:
       return JocLogo
