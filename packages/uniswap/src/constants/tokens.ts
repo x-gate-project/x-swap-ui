@@ -244,6 +244,32 @@ export const USDCX_JOC_TESTNET = new Token(
   'USDCX',
 )
 
+// JOC sandbox test tokens, from x-gate-project/uniswap-v4-playground deployments/1337.json. XTA, XTB and XTC are
+// solmate MockERC20s with a public `mint`.
+export const XTA_JOC_SANDBOX = new Token(
+  UniverseChainId.JocSandbox,
+  '0x45DE45AEdb3363D0089E0444331Cf9928030575A',
+  18,
+  'XTA',
+  'X Test A',
+)
+
+export const XTB_JOC_SANDBOX = new Token(
+  UniverseChainId.JocSandbox,
+  '0xF9f52F2587ad35703743f1FA9079b640EbE0b909',
+  18,
+  'XTB',
+  'X Test B',
+)
+
+export const XTC_JOC_SANDBOX = new Token(
+  UniverseChainId.JocSandbox,
+  '0x570EC318ED567CDF08CfBC85856681638658e834',
+  18,
+  'XTC',
+  'X Test C',
+)
+
 export const USDTX_JOC_MAINNET = new Token(
   UniverseChainId.JocMainnet,
   '0xe18e898E5843E8a8EA7A1C4AF08730DcA6689aA9',
