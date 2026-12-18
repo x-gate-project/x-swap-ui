@@ -12,6 +12,7 @@ import {
   xswapVenueName,
 } from 'components/swap/XSwap/XSwapRouteLegs'
 import {
+  MOCK_UNLISTED_HOOK,
   MOCK_V4_DYNAMIC_LEG,
   MOCK_V4_HOOKLESS_LEG,
   MOCK_V4_UNLISTED_HOOK_LEG,
@@ -511,6 +512,29 @@ describe('Uniswap v4 legs', () => {
     expect(hook).toHaveTextContent('Hook 0x3e41…1000')
     expect(hook).toHaveTextContent('DynamicFeeHook')
     expect(screen.queryByTestId('xswap-unlisted-hook-warning')).toBeNull()
+  })
+
+  it('shows no minimum on an intermediate leg of a multi-hop V4 route', () => {
+    // The backend enforces only the last leg's minimum: earlier legs come with minOut 0.
+    renderLegs([
+      { ...MOCK_V4_DYNAMIC_LEG, minOut: '0' },
+      { ...MOCK_V4_HOOKLESS_LEG, amountIn: MOCK_V4_DYNAMIC_LEG.expectedOut },
+    ])
+    const items = screen.getAllByRole('listitem')
+    expect(items[0]).not.toHaveTextContent('min')
+    expect(items[1]).toHaveTextContent('(min 0.992015 XTB)')
+  })
+
+  it('flags an unlisted hook in the pools of a Trading API leg', () => {
+    renderLegs([
+      {
+        ...MOCK_V4_HOOKLESS_LEG,
+        venue: 'uniswap',
+        hooks: undefined,
+        pools: [{ protocol: 'v4', poolId: '0xpool', fee: 3000, tickSpacing: 60, hooks: MOCK_UNLISTED_HOOK }],
+      },
+    ])
+    expect(screen.getByTestId('xswap-unlisted-hook-warning')).toHaveTextContent('not on the allowlist')
   })
 
   it('flags a hook that is not on the allowlist', () => {

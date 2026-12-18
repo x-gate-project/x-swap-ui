@@ -196,9 +196,13 @@ const CONVERSION_TITLES: Record<XSwapConversion, () => string> = {
   convert: () => t('xswap.route.leg.convertTitle'),
 }
 
-/** ` (min X)`, only when the minimum differs from the expected output. */
+/**
+ * ` (min X)`, only when the minimum differs from the expected output. A zero minimum is not enforced (an earlier leg of
+ * an xswap V4 route: only the route's last leg is), so it shows none.
+ */
 function minSuffix(expectedOut: string, minOut: string, formatted: string): string {
-  return BigInt(minOut) === BigInt(expectedOut) ? '' : ` ${t('xswap.route.leg.min', { minOut: formatted })}`
+  const min = BigInt(minOut)
+  return min === 0n || min === BigInt(expectedOut) ? '' : ` ${t('xswap.route.leg.min', { minOut: formatted })}`
 }
 
 /**

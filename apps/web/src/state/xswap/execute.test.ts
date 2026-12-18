@@ -276,6 +276,9 @@ describe('executeXSwapQuote with a permit', () => {
   it.each([
     ['lowers the minimum output', { minOutputAmount: '97' }, XSwapQuoteChangedError],
     ['deposits to another contract', { txs: [deposit('0xsigned', OTHER)] }, XSwapQuoteChangedError],
+    ['buys another token', { tokenOut: { chainId: CHAIN, address: TOKEN } }, XSwapQuoteChangedError],
+    ['buys on another chain', { tokenOut: { chainId: 1, address: OTHER } }, XSwapQuoteChangedError],
+    ['sells another token', { tokenIn: { chainId: CHAIN, address: OTHER } }, XSwapQuoteChangedError],
     ['still needs approvals', { txs: [permit2Approve(ROUTER), deposit('0xsigned', ROUTER)] }, XSwapPlanError],
   ])('does not send a signed quote that %s', async (_, overrides, errorClass) => {
     const d = deps({ permitQuote: jest.fn(async () => signedQuote(overrides as Partial<XSwapQuote>)) })

@@ -301,8 +301,8 @@ function coveredBy(approved: PlanSpenders, next: PlanSpenders): boolean {
 }
 
 /**
- * Throws when `fresh` pays less than `shown` guaranteed, spends another amount of another token, pays the output to
- * another address, or fills other V4 pools than the ones quoted (a pair can have several V4 pools, e.g. other fee or
+ * Throws when `fresh` pays less than `shown` guaranteed, spends another amount or another token, buys another token,
+ * pays the output to another address, or fills other V4 pools than the ones quoted (a pair can have several V4 pools, e.g. other fee or
  * hook). A recipient that appears or disappears counts as another address: unset means "the swapper" only on an API
  * without recipients, and the two quotes must agree on who is paid without knowing the swapper.
  *
@@ -319,6 +319,8 @@ function assertRefreshAgreed(shown: XSwapQuote, fresh: XSwapQuote): void {
     !isSameXSwapV4Pools(shown.legs, fresh.legs) ||
     fresh.tokenIn.chainId !== shown.tokenIn.chainId ||
     !sameAddress(fresh.tokenIn.address, shown.tokenIn.address) ||
+    fresh.tokenOut.chainId !== shown.tokenOut.chainId ||
+    !sameAddress(fresh.tokenOut.address, shown.tokenOut.address) ||
     ((shown.recipient !== undefined || fresh.recipient !== undefined) && !sameAddress(fresh.recipient, shown.recipient))
   ) {
     throw new XSwapQuoteChangedError('route')

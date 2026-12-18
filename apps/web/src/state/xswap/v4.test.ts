@@ -10,6 +10,7 @@ import {
   JOC_SANDBOX_CHAIN_ID,
   formatXSwapFeePips,
   isSameXSwapV4Pools,
+  isXSwapExactOutputChain,
   isXSwapV4Leg,
   xswapHasDynamicFee,
   xswapHasUnlistedHook,
@@ -82,6 +83,52 @@ describe('xswapV4HookInfo', () => {
       name: 'Reviewed',
     })
     expect(xswapV4HookInfo(MOCK_V4_DYNAMIC_LEG, allowlist).status).toBe('unlisted')
+  })
+})
+
+describe('xswapV4HookInfo with pools[]', () => {
+  const v4Pool = (hooks: string) => ({ protocol: 'v4' as const, poolId: '0xpool', fee: 3000, tickSpacing: 60, hooks })
+  /** A Trading API `uniswap` leg: no pool fields at the top, its pools in `pools[]`. */
+  const TRADING_API_LEG: XSwapSwapLeg = {
+    ...V3_LEG,
+    venue: 'uniswap',
+    pools: [{ protocol: 'v3', fee: 3000 }, v4Pool(MOCK_ALLOWLISTED_HOOK)],
+  }
+
+  it('checks the V4 pools nested in a Trading API leg', () => {
+    expect(xswapV4HookInfo(TRADING_API_LEG)).toEqual({
+      status: 'allowlisted',
+      address: MOCK_ALLOWLISTED_HOOK,
+      name: 'DynamicFeeHook',
+    })
+    const unlisted = { ...TRADING_API_LEG, pools: [...(TRADING_API_LEG.pools ?? []), v4Pool(MOCK_UNLISTED_HOOK)] }
+    expect(xswapV4HookInfo(unlisted)).toMatchObject({ status: 'unlisted', address: MOCK_UNLISTED_HOOK })
+    expect(xswapHasUnlistedHook([unlisted])).toBe(true)
+    expect(xswapHasUnlistedHook([TRADING_API_LEG])).toBe(false)
+  })
+
+  it('flags an unlisted pool hook behind an allowlisted leg hook', () => {
+    const leg = { ...MOCK_V4_DYNAMIC_LEG, pools: [v4Pool(MOCK_ALLOWLISTED_HOOK), v4Pool(MOCK_UNLISTED_HOOK)] }
+    expect(xswapV4HookInfo(leg)).toMatchObject({ status: 'unlisted', address: MOCK_UNLISTED_HOOK })
+  })
+
+  it('ignores hookless V4 pools and non-V4 pools', () => {
+    const leg: XSwapSwapLeg = {
+      ...V3_LEG,
+      venue: 'uniswap',
+      pools: [v4Pool('0x0000000000000000000000000000000000000000'), { protocol: 'v3', hooks: MOCK_UNLISTED_HOOK }],
+    }
+    expect(xswapV4HookInfo(leg)).toEqual({ status: 'none' })
+  })
+})
+
+describe('isXSwapExactOutputChain', () => {
+  it('allows exact output on the JOC sandbox only', () => {
+    expect(isXSwapExactOutputChain(JOC_SANDBOX_CHAIN_ID)).toBe(true)
+  })
+
+  it.each([1, 8453, 81, 11155111, undefined])('keeps exact input only on chain %s', (chainId) => {
+    expect(isXSwapExactOutputChain(chainId)).toBe(false)
   })
 })
 

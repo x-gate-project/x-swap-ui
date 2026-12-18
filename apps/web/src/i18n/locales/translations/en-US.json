@@ -1128,6 +1128,7 @@
   "xswap.error.priceUnavailable": "Price unavailable, retry",
   "xswap.error.quoteTimeout": "Quote timed out, retry",
   "xswap.error.unsupportedToken": "Token not supported",
+  "xswap.swap.exactInputOnly": "Enter the amount to sell. The amount to buy is quoted from it.",
   "xswap.tokenSelector.alreadySelected": "Already selected on the other side",
   "xswap.tokenSelector.quoteOnly": "Quote only",
   "xswap.tokenSelector.quoteOnlyTooltip": "Routes to this token can be priced but not executed yet",

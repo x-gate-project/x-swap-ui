@@ -72,6 +72,7 @@ import {
   xswapMaxInput,
   xswapNativeValue,
 } from 'state/xswap/utils'
+import { isXSwapExactOutputChain } from 'state/xswap/v4'
 import { useTheme } from 'styled-components'
 import { ExternalLink, ThemedText } from 'theme/components'
 import { maybeLogFirstSwapAction } from 'tracing/swapFlowLoggers'
@@ -332,11 +333,13 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
 
   // x-swap API quote, on chains the API enables; other chains keep the client-side router. The API classifies the
   // pair (`local` is a same-chain swap, any other route class a cross-chain order) and builds the txs of both, so on API
-  // chains every swap goes through the API's execute panel. Typing the output asks for an exact output (x-swap-api#63):
-  // only xswap same-chain V4 routes quote it, anything else answers `no_route` with a message saying so.
+  // chains every swap goes through the API's execute panel. Typing the output asks for an exact output (x-swap-api#63),
+  // but only on the chains the backend routes V4 on (`isXSwapExactOutputChain`): only xswap same-chain V4 routes quote
+  // it, anything else answers `no_route` with a message saying so. On any other API chain the output is read-only.
   const xswapChainMode = useXSwapChainMode(chainId)
   // While the API chain list loads, treat the chain as an API chain so the form cannot swap through the router first.
   const usesXSwapApi = xswapChainMode !== 'legacy'
+  const xswapOutputReadOnly = usesXSwapApi && !isXSwapExactOutputChain(chainId)
   const [userSlippageTolerance] = useUserSlippageTolerance()
   // A pair across chains is only ever quoted by the API, as a cross-chain order.
   const isCrossChainPair = Boolean(
@@ -380,18 +383,30 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
   )
   const xswapChainName = useXSwapChainName()
   const xswapQuote = useXSwapQuote({
-    enabled: xswapChainMode === 'api' && !showWrap,
+    enabled: xswapChainMode === 'api' && !showWrap && (independentField === Field.INPUT || !xswapOutputReadOnly),
     // Keep the quote being sent while the user executes it.
     frozen: xswapExecuting,
     inputCurrency: currencies[Field.INPUT],
     outputCurrency: currencies[Field.OUTPUT],
     inputAmount: parsedAmounts[Field.INPUT],
-    outputAmount: independentField === Field.OUTPUT ? parsedAmounts[Field.OUTPUT] : undefined,
+    outputAmount: independentField === Field.OUTPUT && !xswapOutputReadOnly ? parsedAmounts[Field.OUTPUT] : undefined,
     swapper: account.address,
     recipient: xswapRecipientInvalid ? xswapLastValidRecipient.current : xswapRecipient,
     slippage: userSlippageTolerance === SlippageTolerance.Auto ? undefined : userSlippageTolerance,
   })
   const xswapQuoteError = xswapQuote.status === 'error' ? xswapQuote.message : undefined
+
+  useEffect(() => {
+    // Off the exact-output chains the API only quotes exact input: an exact output amount (e.g. `exactField=output` in
+    // the URL) would leave the read-only output field set and the swap button disabled with no way out.
+    if (xswapOutputReadOnly && independentField === Field.OUTPUT) {
+      setSwapState((state) => ({
+        ...state,
+        independentField: Field.INPUT,
+        typedValue: '',
+      }))
+    }
+  }, [independentField, setSwapState, xswapOutputReadOnly])
 
   const xswapResponse = xswapQuote.status === 'success' ? xswapQuote.response : undefined
   const xswapTokenLookup = useXSwapTokenLookup([currencies[Field.INPUT]?.chainId, currencies[Field.OUTPUT]?.chainId])
@@ -474,7 +489,7 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
       : undefined
   }, [currencies, xswapSelectedQuote])
   // Exact output: the input field shows the selected route's expected input (`amountInMax` is in the details).
-  const xswapExactOutput = usesXSwapApi && !showWrap && independentField === Field.OUTPUT
+  const xswapExactOutput = usesXSwapApi && !xswapOutputReadOnly && !showWrap && independentField === Field.OUTPUT
   const xswapExpectedInput = useMemo(() => {
     const inputCurrency = currencies[Field.INPUT]
     return xswapExactOutput && xswapSelectedQuote && inputCurrency && isXSwapExactOutput(xswapSelectedQuote)
@@ -843,14 +858,20 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
                 }
                 numericalInputSettings={{
                   // We disable numerical input here if the selected token has tax, since we cannot guarantee exact_outputs for FOT tokens.
-                  disabled: inputTokenHasTax || outputTokenHasTax,
+                  // The x-swap API quotes exact output only on the exact-output chains, so elsewhere the output is read-only.
+                  disabled: inputTokenHasTax || outputTokenHasTax || xswapOutputReadOnly,
                   // Focus the input currency panel if the user tries to type into the disabled output currency panel
                   onDisabledClick: () => inputCurrencyNumericalInputRef.current?.focus(),
-                  disabledTooltipBody: (
-                    <OutputTaxTooltipBody
-                      currencySymbol={currencies[inputTokenHasTax ? Field.INPUT : Field.OUTPUT]?.symbol}
-                    />
-                  ),
+                  disabledTooltipBody:
+                    inputTokenHasTax || outputTokenHasTax ? (
+                      <OutputTaxTooltipBody
+                        currencySymbol={currencies[inputTokenHasTax ? Field.INPUT : Field.OUTPUT]?.symbol}
+                      />
+                    ) : (
+                      <ThemedText.LabelMicro color="textPrimary">
+                        <Trans i18nKey="xswap.swap.exactInputOnly" />
+                      </ThemedText.LabelMicro>
+                    ),
                 }}
               />
             </Trace>

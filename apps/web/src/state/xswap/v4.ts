@@ -7,6 +7,18 @@ export const XSWAP_V4_DYNAMIC_FEE_FLAG = 0x800000
 /** Chain id of the JOC sandbox (`https://rpc-1.sandbox1.japanopenchain.org:8545/`), where V4 is deployed first. */
 export const JOC_SANDBOX_CHAIN_ID = 1337
 
+/**
+ * Chains where the API quotes EXACT_OUTPUT: x-swap-api#63 answers it for xswap same-chain V4 routes only, and the
+ * backend only routes V4 on the JOC sandbox. Any other chain rejects the request (an API without #63 answers 400) or
+ * has no V4 route, so its output field stays read-only there.
+ */
+const XSWAP_EXACT_OUTPUT_CHAIN_IDS: readonly number[] = [JOC_SANDBOX_CHAIN_ID]
+
+/** Whether the output amount can be typed (an EXACT_OUTPUT quote) on an x-swap API chain. */
+export function isXSwapExactOutputChain(chainId: number | undefined): boolean {
+  return chainId !== undefined && XSWAP_EXACT_OUTPUT_CHAIN_IDS.includes(chainId)
+}
+
 /** A V4 hook that passed a code review. `review` says what was checked. */
 type XSwapV4Hook = { address: string; name: string; review: string }
 
@@ -45,27 +57,42 @@ function poolKeyField<K extends 'fee' | 'tickSpacing' | 'hooks'>(leg: XSwapSwapL
   return leg[key] ?? leg.poolKey?.[key]
 }
 
+/** The hook of a `pools[]` entry; only a V4 pool has one. */
+function poolHook(pool: NonNullable<XSwapSwapLeg['pools']>[number]): string | undefined {
+  return pool.protocol === 'v4' ? pool.hooks ?? pool.poolKey?.hooks : undefined
+}
+
+/** The non-zero hooks of a leg: a V4 leg's own pool key, then the V4 pools of `pools[]` (any venue). */
+function legHooks(leg: XSwapSwapLeg): string[] {
+  const hooks = [isXSwapV4Leg(leg) ? poolKeyField(leg, 'hooks') : undefined, ...(leg.pools ?? []).map(poolHook)]
+  return hooks.filter((hook): hook is string => Boolean(hook) && !sameAddress(hook as string, zeroAddress))
+}
+
 /**
- * The hook of a V4 leg checked against the UI's own allowlist for the leg's chain. The UI does not trust the
- * backend's `hookStatus`: a route from another source (e.g. the Trading API) may use any pool.
+ * The hook of a leg checked against the UI's own allowlist for the leg's chain: the leg's own pool and the pools in
+ * `pools[]` (a Trading API `uniswap` leg can go through V4 pools). Any unlisted hook makes the leg `unlisted`. The UI
+ * does not trust the backend's `hookStatus`: a route from another source (e.g. the Trading API) may use any pool.
  */
 export function xswapV4HookInfo(
   leg: XSwapSwapLeg,
   allowlist: Readonly<Record<number, readonly XSwapV4Hook[]>> = XSWAP_V4_HOOK_ALLOWLIST,
 ): XSwapV4HookInfo {
-  const hooks = poolKeyField(leg, 'hooks')
-  if (!hooks || sameAddress(hooks, zeroAddress)) {
+  const hooks = legHooks(leg)
+  const entryOf = (hook: string) => allowlist[leg.chainId]?.find((entry) => sameAddress(entry.address, hook))
+  const unlisted = hooks.find((hook) => !entryOf(hook))
+  if (unlisted) {
+    const pool = leg.pools?.find((p) => poolHook(p) === unlisted)
+    return { status: 'unlisted', address: unlisted, name: pool ? pool.hookName : leg.hookName }
+  }
+  if (!hooks.length) {
     return { status: 'none' }
   }
-  const entry = allowlist[leg.chainId]?.find((hook) => sameAddress(hook.address, hooks))
-  return entry
-    ? { status: 'allowlisted', address: hooks, name: entry.name }
-    : { status: 'unlisted', address: hooks, name: leg.hookName }
+  return { status: 'allowlisted', address: hooks[0], name: entryOf(hooks[0])?.name }
 }
 
-/** Whether any V4 leg of the route goes through a pool whose hook is not on the allowlist. */
+/** Whether any swap leg of the route goes through a V4 pool whose hook is not on the allowlist. */
 export function xswapHasUnlistedHook(legs: XSwapLeg[] | undefined): boolean {
-  return Boolean(legs?.some((leg) => isXSwapV4Leg(leg) && xswapV4HookInfo(leg).status === 'unlisted'))
+  return Boolean(legs?.some((leg) => leg.type === 'swap' && xswapV4HookInfo(leg).status === 'unlisted'))
 }
 
 /** A fee in pips (1e6 = 100%) as a percentage: `2000` is `0.2%`, `500` is `0.05%`, `12345` is `1.2345%`. */

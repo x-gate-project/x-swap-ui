@@ -108,6 +108,8 @@ export type XSwapSwapLeg = {
   minOut: string
   venue: XSwapVenue
   path?: { tokens: string[]; fees?: number[] }
+  /** The leg's pools: `uniswap-v4` legs and the Trading API's `uniswap` legs, which can mix V2/V3/V4 pools. */
+  pools?: XSwapLegPool[]
   // V4 pool fields (`uniswap-v4` legs only). MOCKED: the backend contract is agreed in x-swap-ui#120 / #127 but not
   // merged in x-swap-api yet, so every field is optional and the names may still change. See `state/xswap/v4.ts`.
   /** `keccak256(abi.encode(PoolKey))`; sent back on refresh and permit to pin the quoted pools. */
@@ -125,6 +127,19 @@ export type XSwapSwapLeg = {
   hookName?: string
   /** EXACT_OUTPUT, first leg only: the most the leg may spend (`amountIn` is the quoted input). */
   amountInMax?: string
+}
+
+/** A pool of a swap leg (`pools[]`); only V4 pools carry the pool key fields and a hook. */
+type XSwapLegPool = {
+  protocol: 'v2' | 'v3' | 'v4'
+  poolId?: string
+  poolKey?: XSwapV4PoolKey
+  fee?: number
+  lpFee?: number
+  tickSpacing?: number
+  hooks?: string
+  hookStatus?: 'none' | 'allowlisted' | 'unlisted'
+  hookName?: string
 }
 
 /** One leg of a quoted route, in execution order. */
