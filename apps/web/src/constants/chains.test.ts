@@ -74,6 +74,7 @@ const chainIdNames: { [chainId in SupportedInterfaceChainId]: string } = {
   [UniverseChainId.Zksync]: 'zksync',
   [UniverseChainId.JocTestnet]: 'joc_testnet',
   [UniverseChainId.JocMainnet]: 'joc_mainnet',
+  [UniverseChainId.JocSandbox]: 'joc_sandbox',
 } as const
 
 test.each(Object.keys(chainIdNames).map((key) => parseInt(key) as SupportedInterfaceChainId))(

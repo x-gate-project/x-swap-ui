@@ -1,7 +1,13 @@
 import { permit2Address } from '@uniswap/permit2-sdk'
 import { XSwapApiError } from 'state/xswap/client'
 import { XSwapOrder, XSwapPermitTypedData, XSwapQuote, XSwapTx, XSwapTxKind } from 'state/xswap/types'
-import { isSameXSwapAddress as sameAddress } from 'state/xswap/utils'
+import {
+  isXSwapExactOutput,
+  isXSwapNativeAddress,
+  isSameXSwapAddress as sameAddress,
+  xswapMaxInput,
+} from 'state/xswap/utils'
+import { isSameXSwapV4Pools, xswapV4PoolIds } from 'state/xswap/v4'
 import { decodeFunctionData, erc20Abi, parseAbi } from 'viem'
 
 /** Leave the user time to sign before the quote expires; a quote closer to expiry is refreshed first. */
@@ -134,7 +140,8 @@ export function decodeXSwapApproval(tx: XSwapTx): { token: string; spender: stri
 
 /**
  * Checks the quote's Permit2 `permit` against the quote: on the input chain, for exactly the input amount of the input
- * token, to the deposit target, and on the same Permit2 as the `permit2-approve` tx it replaces.
+ * token (an exact-output quote: its `amountInMax`), to the deposit target, and on the same Permit2 as the
+ * `permit2-approve` tx it replaces.
  */
 function checkPermit(quote: XSwapQuote, permit: XSwapPermitTypedData, deposit: XSwapTx, permit2Approval?: XSwapTx) {
   const { domain, message } = permit
@@ -150,11 +157,31 @@ function checkPermit(quote: XSwapQuote, permit: XSwapPermitTypedData, deposit: X
   if (!sameAddress(message.spender, deposit.to)) {
     throw new XSwapPlanError('permit spender is not the deposit target')
   }
-  if (BigInt(message.details.amount) !== BigInt(quote.inputAmount)) {
+  if (BigInt(message.details.amount) !== BigInt(xswapMaxInput(quote) ?? -1)) {
     throw new XSwapPlanError('permit amount is not the input amount')
   }
   if (permit2Approval && !sameAddress(permit2Approval.to, domain.verifyingContract)) {
     throw new XSwapPlanError('permit and permit2-approve are on different Permit2 contracts')
+  }
+}
+
+/**
+ * Checks what an exact-output quote (x-swap-api#63) spends and buys: an `amountInMax` at least the quoted input, an
+ * output that is exact, and for a native input a deposit `value` of `amountInMax` (the router sweeps the change back).
+ */
+function checkExactOutput(quote: XSwapQuote, deposit: XSwapTx) {
+  const { amountInMax } = quote
+  if (amountInMax === undefined || BigInt(amountInMax) < BigInt(quote.inputAmount) || BigInt(quote.inputAmount) <= 0n) {
+    throw new XSwapPlanError('exact output without a maximum input that covers the quoted input')
+  }
+  if (
+    quote.minOutputAmount !== quote.outputAmount ||
+    (quote.amountOut !== undefined && quote.amountOut !== quote.minOutputAmount)
+  ) {
+    throw new XSwapPlanError('exact output that does not enforce the exact output')
+  }
+  if (isXSwapNativeAddress(quote.tokenIn.address) && BigInt(deposit.value || '0') !== BigInt(amountInMax)) {
+    throw new XSwapPlanError('native exact output whose value is not the maximum input')
   }
 }
 
@@ -165,7 +192,10 @@ function checkPermit(quote: XSwapQuote, permit: XSwapPermitTypedData, deposit: X
  *   same-chain swap;
  * - every `approve` / `approve-reset` approves the input token, to the deposit target or to Permit2, where a
  *   `permit2-approve` (or a signed `permit`) then gives the deposit target its allowance on the same Permit2;
- * - a `permit`, if offered, is for exactly the input amount, to the deposit target.
+ * - a `permit`, if offered, is for exactly the input amount, to the deposit target;
+ * - a native input has no approval and no permit, only the deposit;
+ * - an exact-output quote spends at most its `amountInMax`: the permit is for it, a `permit2-approve` covers it, and a
+ *   native input sends it as `value` (`checkExactOutput`).
  */
 export function planXSwapTxs(quote: XSwapQuote): XSwapTx[] {
   if (!quote.executable || quote.txs.length === 0) {
@@ -174,6 +204,10 @@ export function planXSwapTxs(quote: XSwapQuote): XSwapTx[] {
   const chainId = quote.tokenIn.chainId
   if (quote.txs.some((tx) => tx.chainId !== chainId)) {
     throw new XSwapPlanError('tx on another chain than the input')
+  }
+  // The native token goes as the deposit's `value`: nothing to approve, nothing to sign (V4 pools hold it as is).
+  if (isXSwapNativeAddress(quote.tokenIn.address) && (quote.permit || quote.txs.some((tx) => tx.kind !== 'deposit'))) {
+    throw new XSwapPlanError('native input with an approval or a permit')
   }
   const txs = quote.txs
     .map((tx, index) => ({ tx, index }))
@@ -186,6 +220,10 @@ export function planXSwapTxs(quote: XSwapQuote): XSwapTx[] {
   }
   const deposit = deposits[0]
   const target = deposit.to
+  const exactOutput = isXSwapExactOutput(quote)
+  if (exactOutput) {
+    checkExactOutput(quote, deposit)
+  }
 
   const permit2Approvals = txs.filter((tx) => tx.kind === 'permit2-approve')
   if (permit2Approvals.length > 1) {
@@ -193,9 +231,13 @@ export function planXSwapTxs(quote: XSwapQuote): XSwapTx[] {
   }
   const permit2Approval = permit2Approvals[0]
   if (permit2Approval) {
-    const { token, spender } = decodePermit2Approve(permit2Approval)
+    const { token, spender, amount } = decodePermit2Approve(permit2Approval)
     if (!sameAddress(spender, target) || !sameAddress(token, quote.tokenIn.address)) {
       throw new XSwapPlanError('permit2-approve does not allow the deposit target to spend the input token')
+    }
+    // The swap pulls up to `amountInMax`: a smaller allowance would make it revert.
+    if (exactOutput && amount < BigInt(quote.amountInMax ?? 0)) {
+      throw new XSwapPlanError('permit2-approve does not cover the maximum input')
     }
   }
   if (quote.permit) {
@@ -259,20 +301,34 @@ function coveredBy(approved: PlanSpenders, next: PlanSpenders): boolean {
 }
 
 /**
- * Throws when `fresh` pays less than `shown` guaranteed, spends another amount of another token, or pays the output to
- * another address. A recipient that appears or disappears counts as another address: unset means "the swapper" only on
- * an API without recipients, and the two quotes must agree on who is paid without knowing the swapper.
+ * Throws when `fresh` pays less than `shown` guaranteed, spends another amount or another token, buys another token,
+ * pays the output to another address, or fills other V4 pools than the ones quoted (a pair can have several V4 pools, e.g. other fee or
+ * hook). A recipient that appears or disappears counts as another address: unset means "the swapper" only on an API
+ * without recipients, and the two quotes must agree on who is paid without knowing the swapper.
+ *
+ * An exact-output quote is re-quoted for the same output, so its quoted input may move: it must buy the same exact
+ * output and may not spend more than the `amountInMax` the user saw (and the approvals cover).
  */
 function assertRefreshAgreed(shown: XSwapQuote, fresh: XSwapQuote): void {
+  const exactOutput = isXSwapExactOutput(shown)
   if (
-    fresh.inputAmount !== shown.inputAmount ||
+    isXSwapExactOutput(fresh) !== exactOutput ||
+    (exactOutput
+      ? fresh.minOutputAmount !== shown.minOutputAmount || xswapMaxInput(fresh) === undefined
+      : fresh.inputAmount !== shown.inputAmount) ||
+    !isSameXSwapV4Pools(shown.legs, fresh.legs) ||
     fresh.tokenIn.chainId !== shown.tokenIn.chainId ||
     !sameAddress(fresh.tokenIn.address, shown.tokenIn.address) ||
+    fresh.tokenOut.chainId !== shown.tokenOut.chainId ||
+    !sameAddress(fresh.tokenOut.address, shown.tokenOut.address) ||
     ((shown.recipient !== undefined || fresh.recipient !== undefined) && !sameAddress(fresh.recipient, shown.recipient))
   ) {
     throw new XSwapQuoteChangedError('route')
   }
   if (BigInt(fresh.minOutputAmount) < BigInt(shown.minOutputAmount)) {
+    throw new XSwapQuoteChangedError('price')
+  }
+  if (exactOutput && BigInt(xswapMaxInput(fresh) as string) > BigInt(xswapMaxInput(shown) ?? 0)) {
     throw new XSwapQuoteChangedError('price')
   }
 }
@@ -308,9 +364,10 @@ function isXSwapQuoteExpiring(quote: XSwapQuote, now: number, marginMs = XSWAP_Q
 export type XSwapExecutionDeps = {
   now: () => number
   sleep: (ms: number) => Promise<void>
-  refreshQuote: (quoteId: string) => Promise<XSwapQuote>
+  /** `poolIds`: the quoted V4 pools (`xswapV4PoolIds`), so the refresh fills them; unset for a route without V4. */
+  refreshQuote: (quoteId: string, poolIds?: string[]) => Promise<XSwapQuote>
   /** `POST /v1/quote/:quoteId/permit`: the quote's swap built from the signed permit, as a new quote. */
-  permitQuote: (quoteId: string, signature: string) => Promise<XSwapQuote>
+  permitQuote: (quoteId: string, signature: string, poolIds?: string[]) => Promise<XSwapQuote>
   /** Switches the wallet to the permit's chain if needed, signs the typed data and returns the signature. */
   signPermit: (permit: XSwapPermitTypedData) => Promise<string>
   /** Switches the wallet to `tx.chainId` if needed, sends the tx and returns its hash. */
@@ -390,12 +447,12 @@ async function orQuoteExpired<T>(call: () => Promise<T>): Promise<T> {
  * `validator_failed` / `simulation_failed` → `XSwapPermitRejectedError`.
  */
 async function permitQuote(
-  quoteId: string,
+  quote: XSwapQuote,
   signature: string,
   deps: Pick<XSwapExecutionDeps, 'permitQuote'>,
 ): Promise<XSwapQuote> {
   try {
-    return await orQuoteExpired(() => deps.permitQuote(quoteId, signature))
+    return await orQuoteExpired(() => deps.permitQuote(quote.quoteId, signature, xswapV4PoolIds(quote.legs)))
   } catch (error) {
     if (error instanceof XSwapApiError) {
       if (error.code === 'permit_unavailable') {
@@ -428,7 +485,7 @@ async function ensureFreshXSwapQuote(
   if (!isXSwapQuoteExpiring(quote, deps.now())) {
     return quote
   }
-  return orQuoteExpired(() => deps.refreshQuote(quote.quoteId))
+  return orQuoteExpired(() => deps.refreshQuote(quote.quoteId, xswapV4PoolIds(quote.legs)))
 }
 
 /**
@@ -506,7 +563,7 @@ function isApprovalCovered(fresh: XSwapQuote, tx: XSwapTx): boolean {
 async function waitForApproval(
   tx: XSwapTx,
   hash: string,
-  quoteId: string,
+  quote: XSwapQuote,
   deps: Pick<XSwapExecutionDeps, 'waitForTx' | 'refreshQuote' | 'sleep' | 'now'>,
 ): Promise<boolean> {
   const controller = new AbortController()
@@ -524,7 +581,8 @@ async function waitForApproval(
     )
   })
   const viaApi = (async (): Promise<boolean> => {
-    let id = quoteId
+    let id = quote.quoteId
+    const poolIds = xswapV4PoolIds(quote.legs)
     for (;;) {
       await deps.sleep(APPROVAL_POLL_MS)
       if (controller.signal.aborted) {
@@ -534,7 +592,7 @@ async function waitForApproval(
         throw new XSwapApprovalTimeoutError(tx.kind, hash)
       }
       try {
-        const fresh = await orQuoteExpired(() => deps.refreshQuote(id))
+        const fresh = await orQuoteExpired(() => deps.refreshQuote(id, poolIds))
         if (isApprovalCovered(fresh, tx)) {
           return true
         }
@@ -628,7 +686,7 @@ export async function executeXSwapQuote(
       if (permit) {
         assertPermitUsable(permit, deps.now())
         const signature = await deps.signPermit(permit)
-        const signedQuote = await permitQuote(quote.quoteId, signature, deps)
+        const signedQuote = await permitQuote(quote, signature, deps)
         const signedTxs = assertCovered(signedQuote)
         if (signedTxs.length !== 1 || signedQuote.permit) {
           throw new XSwapPlanError('signed quote is not the deposit alone')
@@ -679,7 +737,7 @@ export async function executeXSwapQuote(
     }
 
     // The next tx relies on this approval.
-    const ok = await waitForApproval(tx, hash, quote.quoteId, deps)
+    const ok = await waitForApproval(tx, hash, quote, deps)
     if (!ok) {
       callbacks.onStep?.(index, { status: 'error' })
       throw new XSwapTxRevertedError(tx.kind, hash)

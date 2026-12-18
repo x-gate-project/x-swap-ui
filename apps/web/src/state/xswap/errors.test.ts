@@ -13,6 +13,13 @@ describe('getXSwapErrorMessage', () => {
     expect(getXSwapErrorMessage({ code })).toBe(message)
   })
 
+  it('says an exact output is only quoted on V4 routes when it has no route', () => {
+    expect(getXSwapErrorMessage({ code: 'no_route' }, { exactOutput: true })).toBe(
+      'No route to buy this exact amount. Exact output is only available for Uniswap v4 routes on supported chains: enter the amount to sell instead.',
+    )
+    expect(getXSwapErrorMessage({ code: 'quote_timeout' }, { exactOutput: true })).toBe('Quote timed out, retry')
+  })
+
   it('shows the max slippage from invalid_slippage', () => {
     expect(getXSwapErrorMessage({ code: 'invalid_slippage', serverMessage: 'max 300 bps for this pair' })).toBe(
       'Slippage too high (max 3%)',

@@ -46,7 +46,15 @@ import {
   nativeOnChain,
 } from 'constants/tokens'
 import { getNativeLogoURI, getTokenLogoURI } from 'lib/hooks/useCurrencyLogoURIs'
-import { USDC_ARBITRUM_SEPOLIA, USDC_BASE_SEPOLIA, USDC_ZKSYNC, USDC_ZORA } from 'uniswap/src/constants/tokens'
+import {
+  USDC_ARBITRUM_SEPOLIA,
+  USDC_BASE_SEPOLIA,
+  USDC_ZKSYNC,
+  USDC_ZORA,
+  XTA_JOC_SANDBOX,
+  XTB_JOC_SANDBOX,
+  XTC_JOC_SANDBOX,
+} from 'uniswap/src/constants/tokens'
 import { SafetyLevel } from 'uniswap/src/data/graphql/uniswap-data-api/__generated__/types-and-hooks'
 import { CurrencyInfo } from 'uniswap/src/features/dataApi/types'
 import { UniverseChainId } from 'uniswap/src/types/chains'
@@ -212,6 +220,13 @@ export const COMMON_BASES: ChainCurrencyList = {
   [UniverseChainId.JocMainnet]: [
     nativeOnChain(UniverseChainId.JocMainnet),
     WRAPPED_NATIVE_CURRENCY[UniverseChainId.JocMainnet] as Token,
+  ].map(buildCurrencyInfo),
+  [UniverseChainId.JocSandbox]: [
+    nativeOnChain(UniverseChainId.JocSandbox),
+    WRAPPED_NATIVE_CURRENCY[UniverseChainId.JocSandbox] as Token,
+    XTA_JOC_SANDBOX,
+    XTB_JOC_SANDBOX,
+    XTC_JOC_SANDBOX,
   ].map(buildCurrencyInfo),
 }
 

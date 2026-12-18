@@ -3,8 +3,9 @@ import { ButtonLight, ButtonPrimary } from 'components/Button'
 import { GrayCard } from 'components/Card'
 import Loader from 'components/Icons/LoadingSpinner'
 import { wagmiConfig } from 'components/Web3Provider/wagmi'
-import confirmPriceImpactWithoutFee from 'components/swap/confirmPriceImpactWithoutFee'
+import { XSwapUnlistedHookWarning } from 'components/swap/XSwap/XSwapRouteLegs'
 import { ErrorText, Label, Muted, Row, TxLink, xswapProviderName, xswapRouteKey } from 'components/swap/XSwap/shared'
+import confirmPriceImpactWithoutFee from 'components/swap/confirmPriceImpactWithoutFee'
 import useSelectChain from 'hooks/useSelectChain'
 import { t } from 'i18n'
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
@@ -14,8 +15,8 @@ import { getXSwapErrorMessage, toXSwapError } from 'state/xswap/errors'
 import {
   XSwapApprovalTimeoutError,
   XSwapExecutionDeps,
-  XSwapPermitRejectedError,
   XSwapPayee,
+  XSwapPermitRejectedError,
   XSwapPlanError,
   XSwapQuoteChangedError,
   XSwapQuoteExpiredError,
@@ -29,7 +30,7 @@ import { getXSwapFeeOverrides } from 'state/xswap/fees'
 import { useXSwapRequote } from 'state/xswap/hooks'
 import { useAddXSwapOrderToHistory, useXSwapTxAdder } from 'state/xswap/transactions'
 import { XSwapOrder, XSwapPermitTypedData, XSwapQuote, XSwapTx } from 'state/xswap/types'
-import { getXSwapFlow } from 'state/xswap/utils'
+import { getXSwapFlow, isXSwapExactOutput } from 'state/xswap/utils'
 import styled from 'styled-components'
 import { ThemedText } from 'theme/components'
 import { InterfaceChainId } from 'uniswap/src/types/chains'
@@ -95,8 +96,8 @@ function useXSwapExecutionDeps(): XSwapExecutionDeps {
     return {
       now: () => Date.now(),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-      refreshQuote: (quoteId) => refreshXSwapQuote(quoteId),
-      permitQuote: (quoteId, signature) => permitXSwapQuote(quoteId, signature),
+      refreshQuote: (quoteId, poolIds) => refreshXSwapQuote(quoteId, poolIds),
+      permitQuote: (quoteId, signature, poolIds) => permitXSwapQuote(quoteId, signature, poolIds),
       registerOrder: (params) => registerXSwapOrder(params),
       signPermit: async ({ domain, types, primaryType, message }: XSwapPermitTypedData) => {
         await ensureChain(domain.chainId)
@@ -237,7 +238,8 @@ export function XSwapExecutePanel({
     selected.tokenIn.address,
     selected.tokenOut.chainId,
     selected.tokenOut.address,
-    selected.inputAmount,
+    // An exact-output re-quote moves the quoted input, not the amount the user asked for.
+    isXSwapExactOutput(selected) ? `out:${selected.minOutputAmount}` : selected.inputAmount,
     selected.recipient ?? '',
   ].join('|')
   useEffect(() => {
@@ -298,6 +300,8 @@ export function XSwapExecutePanel({
 
   return (
     <Wrapper data-testid="xswap-execute">
+      {/* A hook off the allowlist can change the fill: say so before the user signs. */}
+      <XSwapUnlistedHookWarning legs={quote.legs} />
       {!quote.executable ? (
         // Priced only: contracts are not deployed on this route yet, there is nothing to sign.
         <GrayCard style={{ textAlign: 'center' }} data-testid="xswap-quote-only">

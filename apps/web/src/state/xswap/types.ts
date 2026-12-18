@@ -74,21 +74,77 @@ export type XSwapTx = {
   gasLimit?: string
 }
 
+/** `EXACT_INPUT`: `amount` is the input to spend. `EXACT_OUTPUT`: `amount` is the output to receive exactly. */
+type XSwapTradeType = 'EXACT_INPUT' | 'EXACT_OUTPUT'
+
 type XSwapShape = 'bridge' | 'swap-bridge' | 'bridge-swap' | 'swap-bridge-swap' | 'swap'
+
+/** Uniswap V4 pool identity: the pool is its key, not its pair and fee (one pair can have several pools). */
+type XSwapV4PoolKey = {
+  currency0: XSwapTokenRef
+  currency1: XSwapTokenRef
+  /** Pips (1e6 = 100%), or `0x800000` for a dynamic-fee pool. */
+  fee: number
+  tickSpacing: number
+  /** Hook contract; the zero address for a hookless pool. */
+  hooks: string
+}
+
+/**
+ * `uniswap` is a mixed or unknown Uniswap route. A venue added to the API later shows by its name (see
+ * `xswapVenueName`).
+ */
+// eslint-disable-next-line @typescript-eslint/ban-types -- `string & {}` keeps literal autocompletion
+type XSwapVenue = 'uniswap-v4' | 'uniswap-v3' | 'uniswap-v2' | 'uniswap' | (string & {})
+
+/** A swap leg. A V4 leg's token may be the zero address: V4 pools hold the native token, no wrap. */
+export type XSwapSwapLeg = {
+  type: 'swap'
+  chainId: number
+  tokenIn: string
+  tokenOut: string
+  amountIn: string
+  expectedOut: string
+  minOut: string
+  venue: XSwapVenue
+  path?: { tokens: string[]; fees?: number[] }
+  /** The leg's pools: `uniswap-v4` legs and the Trading API's `uniswap` legs, which can mix V2/V3/V4 pools. */
+  pools?: XSwapLegPool[]
+  // V4 pool fields (`uniswap-v4` legs only). MOCKED: the backend contract is agreed in x-swap-ui#120 / #127 but not
+  // merged in x-swap-api yet, so every field is optional and the names may still change. See `state/xswap/v4.ts`.
+  /** `keccak256(abi.encode(PoolKey))`; sent back on refresh and permit to pin the quoted pools. */
+  poolId?: string
+  poolKey?: XSwapV4PoolKey
+  /** Pool key fee in pips, or `0x800000` for a dynamic-fee pool. */
+  fee?: number
+  /** Current LP fee in pips, read from `StateView.getSlot0` with the quote. Differs from `fee` for dynamic pools. */
+  lpFee?: number
+  tickSpacing?: number
+  /** Hook contract; the zero address or unset for a hookless pool. */
+  hooks?: string
+  /** The backend's view of the hook. The UI checks `hooks` against its own allowlist instead. */
+  hookStatus?: 'none' | 'allowlisted' | 'unlisted'
+  hookName?: string
+  /** EXACT_OUTPUT, first leg only: the most the leg may spend (`amountIn` is the quoted input). */
+  amountInMax?: string
+}
+
+/** A pool of a swap leg (`pools[]`); only V4 pools carry the pool key fields and a hook. */
+type XSwapLegPool = {
+  protocol: 'v2' | 'v3' | 'v4'
+  poolId?: string
+  poolKey?: XSwapV4PoolKey
+  fee?: number
+  lpFee?: number
+  tickSpacing?: number
+  hooks?: string
+  hookStatus?: 'none' | 'allowlisted' | 'unlisted'
+  hookName?: string
+}
 
 /** One leg of a quoted route, in execution order. */
 export type XSwapLeg =
-  | {
-      type: 'swap'
-      chainId: number
-      tokenIn: string
-      tokenOut: string
-      amountIn: string
-      expectedOut: string
-      minOut: string
-      venue: 'uniswap-v3' | 'uniswap-v2' | 'uniswap'
-      path?: { tokens: string[]; fees?: number[] }
-    }
+  | XSwapSwapLeg
   | {
       type: 'bridge'
       provider: string
@@ -122,9 +178,21 @@ export type XSwapQuote = {
   tokenOut: { chainId: number; address: XSwapTokenRef }
   /** Who the output goes to: the request's `recipient`, else the swapper. Unset by an API older than #228. */
   recipient?: string
+  /** The request's type. Unset by an API older than x-swap-api#63, which quotes EXACT_INPUT only. */
+  type?: XSwapTradeType
+  /** EXACT_INPUT: the input spent. EXACT_OUTPUT: the quoted input, what the swap is expected to pull. */
   inputAmount: string
+  /** Expected output; EXACT_OUTPUT: the exact output. */
   outputAmount: string
+  /** Output the swap enforces; EXACT_OUTPUT: the exact output. */
   minOutputAmount: string
+  /** EXACT_OUTPUT only: the exact output the recipient gets (the request's `amount`). */
+  amountOut?: string
+  /**
+   * EXACT_OUTPUT only: the most the swap may pull, `inputAmount` plus the slippage. The `value` of a native input (the
+   * change is swept back in the same tx), the Permit2 approval and permit amount of an ERC-20 input.
+   */
+  amountInMax?: string
   priceImpactBps: number
   fees: { lp: string; relayer: string; gas: string; app: string }
   etaSec: number
@@ -143,13 +211,19 @@ export type XSwapQuote = {
 
 type XSwapRejection = { provider: string; reason: string }
 
-/** `POST /v1/quote` body. Amounts are base units as decimal strings; only EXACT_INPUT is supported. */
+/** `POST /v1/quote` body. Amounts are base units as decimal strings. */
 export type XSwapQuoteRequest = {
   tokenIn: XSwapTokenRef
   tokenInChainId: number
   tokenOut: XSwapTokenRef
   tokenOutChainId: number
+  /** Base units of `tokenIn` for EXACT_INPUT, of `tokenOut` for EXACT_OUTPUT. */
   amount: string
+  /**
+   * Unset is EXACT_INPUT. EXACT_OUTPUT is quoted by the xswap source only, same-chain, over plain Uniswap V4 routes;
+   * anything else answers `no_route` (x-swap-api#63).
+   */
+  type?: XSwapTradeType
   swapper: string
   /** Pays the output to another address; unset pays the swapper. Refunds always go to the swapper. */
   recipient?: string
