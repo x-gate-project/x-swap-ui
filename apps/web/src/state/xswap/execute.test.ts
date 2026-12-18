@@ -10,13 +10,15 @@ import {
   XSwapTxRevertedError,
   assertXSwapPaysRecipient,
   decodeXSwapApproval,
-  isDefiniteXSwapRegisterError,
   executeXSwapQuote,
+  isDefiniteXSwapRegisterError,
   planXSwapSteps,
   planXSwapTxs,
   xswapQuotePaysPayee,
 } from 'state/xswap/execute'
+import { MOCK_V4_DYNAMIC_LEG, MOCK_V4_HOOKLESS_LEG, MOCK_V4_UNLISTED_HOOK_LEG } from 'state/xswap/fixtures/v4'
 import { XSwapOrder, XSwapPermitTypedData, XSwapQuote, XSwapTx } from 'state/xswap/types'
+import { XSWAP_NATIVE_ADDRESS } from 'state/xswap/utils'
 import { encodeFunctionData, erc20Abi, parseAbi } from 'viem'
 
 const TOKEN = '0x1111111111111111111111111111111111111111'
@@ -213,7 +215,7 @@ describe('executeXSwapQuote with a permit', () => {
     const onQuote = jest.fn()
     await expect(executeXSwapQuote(localQuote(), d, { onQuote })).resolves.toBe(order)
     expect(d.signPermit).toHaveBeenCalledWith(permit())
-    expect(d.permitQuote).toHaveBeenCalledWith('q1', '0xsig')
+    expect(d.permitQuote).toHaveBeenCalledWith('q1', '0xsig', undefined)
     expect(d.sent.map((t) => t.data)).toEqual([approve(PERMIT2).data, '0xsigned'])
     expect(onQuote).toHaveBeenCalledWith(signedQuote())
     expect(d.registerOrder).toHaveBeenCalledWith({ quoteId: 'q-signed', txHash: '0xhash2' })
@@ -240,7 +242,7 @@ describe('executeXSwapQuote with a permit', () => {
       }),
     })
     await executeXSwapQuote(localQuote(), d)
-    expect(d.permitQuote).toHaveBeenCalledWith('q2', '0xsig')
+    expect(d.permitQuote).toHaveBeenCalledWith('q2', '0xsig', undefined)
     expect(d.sent.map((t) => t.data)).toEqual([approve(PERMIT2).data, '0xsigned'])
   })
 
@@ -370,7 +372,10 @@ describe('executeXSwapQuote', () => {
       })
       await expect(executeXSwapQuote(quote(), d)).resolves.toBe(order)
       // Each refresh is of the previous one.
-      expect((d.refreshQuote as jest.Mock).mock.calls).toEqual([['q1'], ['q2']])
+      expect((d.refreshQuote as jest.Mock).mock.calls).toEqual([
+        ['q1', undefined],
+        ['q2', undefined],
+      ])
       // The refreshed quotes are only read: the deposit is the one of the quote shown.
       expect(d.registerOrder).toHaveBeenCalledWith({ quoteId: 'q1', txHash: '0xhash2' })
       const signal = (d.waitForTx as jest.Mock).mock.calls[0][2] as AbortSignal
@@ -387,7 +392,11 @@ describe('executeXSwapQuote', () => {
           .mockResolvedValueOnce(quote({ quoteId: 'q3', txs: [deposit()] })),
       })
       await expect(executeXSwapQuote(quote(), d)).resolves.toBe(order)
-      expect((d.refreshQuote as jest.Mock).mock.calls).toEqual([['q1'], ['q1'], ['q2']])
+      expect((d.refreshQuote as jest.Mock).mock.calls).toEqual([
+        ['q1', undefined],
+        ['q1', undefined],
+        ['q2', undefined],
+      ])
     })
 
     it('waits for each approval of the plan in turn', async () => {
@@ -467,7 +476,7 @@ describe('executeXSwapQuote', () => {
     const d = deps({ refreshQuote: jest.fn(async () => refreshed) })
     const onQuote = jest.fn()
     await executeXSwapQuote(quote({ expiresAt: NOW + 5_000 }), d, { onQuote })
-    expect(d.refreshQuote).toHaveBeenCalledWith('q1')
+    expect(d.refreshQuote).toHaveBeenCalledWith('q1', undefined)
     expect(onQuote).toHaveBeenCalledWith(refreshed)
     expect(d.registerOrder).toHaveBeenCalledWith({ quoteId: 'q2', txHash: '0xhash2' })
   })
@@ -616,7 +625,11 @@ describe('decodeXSwapApproval', () => {
   })
 
   it('reads a reset as an approval of 0', () => {
-    expect(decodeXSwapApproval(approve(SENDER, 'approve-reset'))).toEqual({ token: TOKEN, spender: SENDER, amount: '0' })
+    expect(decodeXSwapApproval(approve(SENDER, 'approve-reset'))).toEqual({
+      token: TOKEN,
+      spender: SENDER,
+      amount: '0',
+    })
   })
 
   it("reads Permit2's allowance of the token", () => {
@@ -745,5 +758,91 @@ describe('xswapQuotePaysPayee', () => {
   it('rejects a quote that does not name the recipient asked for', () => {
     expect(xswapQuotePaysPayee(quote({}), { swapper: SWAPPER, recipient: RECIPIENT })).toBe(false)
     expect(xswapQuotePaysPayee(quote({ recipient: SWAPPER }), { swapper: SWAPPER, recipient: RECIPIENT })).toBe(false)
+  })
+})
+
+describe('Uniswap v4 routes', () => {
+  /** A same-chain xswap swap through two V4 pools (MOCK legs, see `state/xswap/fixtures/v4`). */
+  const v4Quote = (overrides: Partial<XSwapQuote> = {}) =>
+    localQuote({ legs: [MOCK_V4_HOOKLESS_LEG, MOCK_V4_DYNAMIC_LEG], ...overrides })
+  const POOL_IDS = [MOCK_V4_HOOKLESS_LEG.poolId, MOCK_V4_DYNAMIC_LEG.poolId]
+
+  describe('native input', () => {
+    const nativeIn = (overrides: Partial<XSwapQuote> = {}) =>
+      v4Quote({
+        tokenIn: { chainId: CHAIN, address: XSWAP_NATIVE_ADDRESS },
+        txs: [{ ...deposit('0xdead', ROUTER), value: '100' }],
+        permit: undefined,
+        ...overrides,
+      })
+
+    it('sends the deposit alone, with no approval and no signature', async () => {
+      expect(planXSwapSteps(nativeIn(), true).map((s) => s.kind)).toEqual(['deposit'])
+      const d = deps()
+      await executeXSwapQuote(nativeIn(), d)
+      expect(d.signPermit).not.toHaveBeenCalled()
+      expect(d.sent.map((t) => t.kind)).toEqual(['deposit'])
+    })
+
+    it.each([
+      ['an approval', { txs: [approve(ROUTER, 'approve', XSWAP_NATIVE_ADDRESS), deposit('0xdead', ROUTER)] }],
+      ['a permit', { permit: permit({ token: XSWAP_NATIVE_ADDRESS }) }],
+    ])('rejects a plan with %s', (_, overrides) => {
+      expect(() => planXSwapTxs(nativeIn(overrides as Partial<XSwapQuote>))).toThrow(XSwapPlanError)
+    })
+  })
+
+  it('approves Permit2 and signs the permit for an ERC-20 input, sending the quoted pools back', async () => {
+    const d = deps({ permitQuote: jest.fn(async () => signedQuote({ legs: v4Quote().legs })) })
+    await expect(executeXSwapQuote(v4Quote(), d)).resolves.toBe(order)
+    expect(d.signPermit).toHaveBeenCalledWith(permit())
+    expect(d.permitQuote).toHaveBeenCalledWith('q1', '0xsig', POOL_IDS)
+    expect(d.sent.map((t) => t.data)).toEqual([approve(PERMIT2).data, '0xsigned'])
+  })
+
+  it('asks for no signature once the Permit2 allowance covers the swap', async () => {
+    const covered = v4Quote({ txs: [deposit('0xdead', ROUTER)], permit: undefined })
+    const d = deps()
+    await executeXSwapQuote(covered, d)
+    expect(d.signPermit).not.toHaveBeenCalled()
+    expect(d.sent.map((t) => t.kind)).toEqual(['deposit'])
+  })
+
+  it('pins the quoted pools when it refreshes the quote', async () => {
+    const refreshed = v4Quote({
+      quoteId: 'q2',
+      expiresAt: NOW + 30_000,
+      txs: [deposit('0xbeef', ROUTER)],
+      permit: undefined,
+    })
+    const d = deps({ refreshQuote: jest.fn(async () => refreshed) })
+    await executeXSwapQuote(v4Quote({ expiresAt: NOW + 5_000, txs: [deposit('0xdead', ROUTER)], permit: undefined }), d)
+    expect(d.refreshQuote).toHaveBeenCalledWith('q1', POOL_IDS)
+    expect(d.sent.map((t) => t.data)).toEqual(['0xbeef'])
+  })
+
+  it('stops when a refresh fills other V4 pools than the quoted ones', async () => {
+    const refreshed = v4Quote({
+      quoteId: 'q2',
+      expiresAt: NOW + 30_000,
+      legs: [MOCK_V4_UNLISTED_HOOK_LEG, MOCK_V4_DYNAMIC_LEG],
+      txs: [deposit('0xbeef', ROUTER)],
+      permit: undefined,
+    })
+    const d = deps({ refreshQuote: jest.fn(async () => refreshed) })
+    const error = await executeXSwapQuote(
+      v4Quote({ expiresAt: NOW + 5_000, txs: [deposit('0xdead', ROUTER)], permit: undefined }),
+      d,
+    ).catch((e) => e)
+    expect(error).toBeInstanceOf(XSwapQuoteChangedError)
+    expect(error.reason).toBe('route')
+    expect(d.sent).toHaveLength(0)
+  })
+
+  it('sends no pool ids for a route without V4 legs', async () => {
+    const refreshed = quote({ quoteId: 'q2', expiresAt: NOW + 30_000 })
+    const d = deps({ refreshQuote: jest.fn(async () => refreshed) })
+    await executeXSwapQuote(quote({ expiresAt: NOW + 5_000 }), d)
+    expect(d.refreshQuote).toHaveBeenCalledWith('q1', undefined)
   })
 })

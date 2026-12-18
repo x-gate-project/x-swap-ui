@@ -1,13 +1,23 @@
 import { render, screen } from '@testing-library/react'
 import {
   XSwapRouteLegs,
+  XSwapUnlistedHookWarning,
   isXSwapSameChainBridge,
   xswapConversionKind,
   xswapLegSummary,
   xswapNativeFeeLabel,
   xswapRouteName,
   xswapShowsLegs,
+  xswapV4FeeText,
+  xswapVenueName,
 } from 'components/swap/XSwap/XSwapRouteLegs'
+import {
+  MOCK_V4_DYNAMIC_LEG,
+  MOCK_V4_HOOKLESS_LEG,
+  MOCK_V4_UNLISTED_HOOK_LEG,
+  MOCK_XTA,
+  MOCK_XTB,
+} from 'state/xswap/fixtures/v4'
 import { XSwapLeg, XSwapToken } from 'state/xswap/types'
 import { XSWAP_NATIVE_ADDRESS, xswapTokenKey } from 'state/xswap/utils'
 import { ThemeProvider } from 'styled-components'
@@ -15,6 +25,12 @@ import { getTheme } from 'theme'
 
 const WETH = '0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14'
 const CHAINS = [
+  {
+    chainId: 1337,
+    name: 'JOC Sandbox',
+    nativeSymbol: 'JOC',
+    wrappedNative: '0x1000000000000000000000000000000000000c0c',
+  },
   { chainId: 11155111, name: 'Sepolia', nativeSymbol: 'ETH', wrappedNative: WETH },
   {
     chainId: 10081,
@@ -61,6 +77,9 @@ const tokens = new Map(
     token(10081, XSWAP_NATIVE_ADDRESS, 'JOC', 18),
     token(10081, USDTX_JOC, 'USDTX', 6),
     token(10081, USDCX_JOC, 'USDCX', 6),
+    token(1337, XSWAP_NATIVE_ADDRESS, 'JOC', 18),
+    token(1337, MOCK_XTA, 'XTA', 18),
+    token(1337, MOCK_XTB, 'XTB', 18),
   ].map((t) => [xswapTokenKey(t.chainId, t.address), t]),
 )
 // As `useXSwapTokenLookup`: listed tokens only; the component resolves the unlisted wrapped native itself.
@@ -432,5 +451,71 @@ describe('XSwapRouteLegs', () => {
     expect(leg).toHaveTextContent('USDTX → USDT')
     expect(leg).toHaveTextContent('Sepolia · X-Gate · out 10 USDT')
     expect(leg).not.toHaveTextContent('Bridge')
+  })
+})
+
+describe('Uniswap v4 legs', () => {
+  const renderLegs = (legs: XSwapLeg[]) =>
+    render(
+      <ThemeProvider theme={getTheme(false)}>
+        <XSwapRouteLegs legs={legs} lookup={lookup} />
+        <XSwapUnlistedHookWarning legs={legs} />
+      </ThemeProvider>,
+    )
+
+  it('names the uniswap-v4 venue and reads unknown venues from their id', () => {
+    expect(xswapVenueName('uniswap-v4')).toBe('Uniswap v4')
+    expect(xswapVenueName('uniswap-v3')).toBe('Uniswap v3')
+    expect(xswapVenueName('foo-bar')).toBe('Foo Bar')
+    expect(xswapVenueName('pancake_swap')).toBe('Pancake Swap')
+  })
+
+  it('summarizes a route with a V4 leg', () => {
+    const bridge = COMPOSITE[1]
+    expect(xswapLegSummary([MOCK_V4_HOOKLESS_LEG, bridge])).toBe('Uniswap v4 → Across')
+    expect(xswapLegSummary([MOCK_V4_DYNAMIC_LEG, { ...MOCK_V4_HOOKLESS_LEG, venue: 'uniswap-v3' }])).toBe(
+      'Uniswap v4 → Uniswap v3',
+    )
+  })
+
+  it('shows the legs of a single V4 swap, which carry its fee and hook', () => {
+    expect(xswapShowsLegs([MOCK_V4_HOOKLESS_LEG])).toBe(true)
+    expect(xswapShowsLegs([{ ...MOCK_V4_HOOKLESS_LEG, venue: 'uniswap-v3' }])).toBe(false)
+  })
+
+  it('formats the fee as a percentage with the tick spacing', () => {
+    expect(xswapV4FeeText(MOCK_V4_HOOKLESS_LEG)).toBe('Fee 0.3% · Tick spacing 60')
+    expect(xswapV4FeeText({ ...MOCK_V4_HOOKLESS_LEG, fee: 2000, tickSpacing: 7 })).toBe('Fee 0.2% · Tick spacing 7')
+    expect(xswapV4FeeText(MOCK_V4_DYNAMIC_LEG)).toBe('Dynamic fee 1.2345% · Tick spacing 10')
+    expect(xswapV4FeeText({ ...MOCK_V4_DYNAMIC_LEG, lpFee: undefined })).toBe('Dynamic fee · Tick spacing 10')
+  })
+
+  it('renders a hookless V4 leg with its fee and no hook', () => {
+    renderLegs([MOCK_V4_HOOKLESS_LEG])
+    const item = screen.getByRole('listitem')
+    expect(item).toHaveTextContent('XTA → XTB')
+    expect(item).toHaveTextContent('JOC Sandbox · Uniswap v4 · 1 XTA → 0.997 XTB')
+    expect(item).toHaveTextContent('Fee 0.3% · Tick spacing 60')
+    expect(item).not.toHaveTextContent('Hook')
+    expect(screen.queryByTestId('xswap-unlisted-hook-warning')).toBeNull()
+  })
+
+  it('renders a native-in dynamic-fee leg with its current fee and allowlisted hook', () => {
+    renderLegs([MOCK_V4_DYNAMIC_LEG])
+    const item = screen.getByRole('listitem')
+    expect(item).toHaveTextContent('JOC → XTA')
+    expect(item).toHaveTextContent('1 JOC →')
+    expect(item).toHaveTextContent('Dynamic fee 1.2345%')
+    expect(item).toHaveTextContent('can change before the swap runs')
+    const hook = screen.getByTestId('xswap-route-leg-hook-allowlisted')
+    expect(hook).toHaveTextContent('Hook 0x3e41…1000')
+    expect(hook).toHaveTextContent('DynamicFeeHook')
+    expect(screen.queryByTestId('xswap-unlisted-hook-warning')).toBeNull()
+  })
+
+  it('flags a hook that is not on the allowlist', () => {
+    renderLegs([MOCK_V4_HOOKLESS_LEG, MOCK_V4_UNLISTED_HOOK_LEG])
+    expect(screen.getByTestId('xswap-route-leg-hook-unlisted')).toHaveTextContent('Not allowlisted')
+    expect(screen.getByTestId('xswap-unlisted-hook-warning')).toHaveTextContent('not on the allowlist')
   })
 })

@@ -76,19 +76,55 @@ export type XSwapTx = {
 
 type XSwapShape = 'bridge' | 'swap-bridge' | 'bridge-swap' | 'swap-bridge-swap' | 'swap'
 
+/** Uniswap V4 pool identity: the pool is its key, not its pair and fee (one pair can have several pools). */
+type XSwapV4PoolKey = {
+  currency0: XSwapTokenRef
+  currency1: XSwapTokenRef
+  /** Pips (1e6 = 100%), or `0x800000` for a dynamic-fee pool. */
+  fee: number
+  tickSpacing: number
+  /** Hook contract; the zero address for a hookless pool. */
+  hooks: string
+}
+
+/**
+ * `uniswap` is a mixed or unknown Uniswap route. A venue added to the API later shows by its name (see
+ * `xswapVenueName`).
+ */
+// eslint-disable-next-line @typescript-eslint/ban-types -- `string & {}` keeps literal autocompletion
+type XSwapVenue = 'uniswap-v4' | 'uniswap-v3' | 'uniswap-v2' | 'uniswap' | (string & {})
+
+/** A swap leg. A V4 leg's token may be the zero address: V4 pools hold the native token, no wrap. */
+export type XSwapSwapLeg = {
+  type: 'swap'
+  chainId: number
+  tokenIn: string
+  tokenOut: string
+  amountIn: string
+  expectedOut: string
+  minOut: string
+  venue: XSwapVenue
+  path?: { tokens: string[]; fees?: number[] }
+  // V4 pool fields (`uniswap-v4` legs only). MOCKED: the backend contract is agreed in x-swap-ui#120 / #127 but not
+  // merged in x-swap-api yet, so every field is optional and the names may still change. See `state/xswap/v4.ts`.
+  /** `keccak256(abi.encode(PoolKey))`; sent back on refresh and permit to pin the quoted pools. */
+  poolId?: string
+  poolKey?: XSwapV4PoolKey
+  /** Pool key fee in pips, or `0x800000` for a dynamic-fee pool. */
+  fee?: number
+  /** Current LP fee in pips, read from `StateView.getSlot0` with the quote. Differs from `fee` for dynamic pools. */
+  lpFee?: number
+  tickSpacing?: number
+  /** Hook contract; the zero address or unset for a hookless pool. */
+  hooks?: string
+  /** The backend's view of the hook. The UI checks `hooks` against its own allowlist instead. */
+  hookStatus?: 'none' | 'allowlisted' | 'unlisted'
+  hookName?: string
+}
+
 /** One leg of a quoted route, in execution order. */
 export type XSwapLeg =
-  | {
-      type: 'swap'
-      chainId: number
-      tokenIn: string
-      tokenOut: string
-      amountIn: string
-      expectedOut: string
-      minOut: string
-      venue: 'uniswap-v3' | 'uniswap-v2' | 'uniswap'
-      path?: { tokens: string[]; fees?: number[] }
-    }
+  | XSwapSwapLeg
   | {
       type: 'bridge'
       provider: string
