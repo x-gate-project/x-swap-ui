@@ -16,7 +16,12 @@ import {
   planXSwapTxs,
   xswapQuotePaysPayee,
 } from 'state/xswap/execute'
-import { MOCK_V4_DYNAMIC_LEG, MOCK_V4_HOOKLESS_LEG, MOCK_V4_UNLISTED_HOOK_LEG } from 'state/xswap/fixtures/v4'
+import {
+  MOCK_V4_DYNAMIC_LEG,
+  MOCK_V4_EXACT_OUT_LEG,
+  MOCK_V4_HOOKLESS_LEG,
+  MOCK_V4_UNLISTED_HOOK_LEG,
+} from 'state/xswap/fixtures/v4'
 import { XSwapOrder, XSwapPermitTypedData, XSwapQuote, XSwapTx } from 'state/xswap/types'
 import { XSWAP_NATIVE_ADDRESS } from 'state/xswap/utils'
 import { encodeFunctionData, erc20Abi, parseAbi } from 'viem'
@@ -41,14 +46,14 @@ const approve = (spender: string, kind: 'approve' | 'approve-reset' = 'approve',
   value: '0',
 })
 
-const permit2Approve = (spender: string, token = TOKEN): XSwapTx => ({
+const permit2Approve = (spender: string, token = TOKEN, amount = 100n): XSwapTx => ({
   chainId: CHAIN,
   kind: 'permit2-approve',
   to: PERMIT2,
   data: encodeFunctionData({
     abi: parseAbi(['function approve(address token, address spender, uint160 amount, uint48 expiration)']),
     functionName: 'approve',
-    args: [token as `0x${string}`, spender as `0x${string}`, 100n, 1_000],
+    args: [token as `0x${string}`, spender as `0x${string}`, amount, 1_000],
   }),
   value: '0',
 })
@@ -844,5 +849,107 @@ describe('Uniswap v4 routes', () => {
     const d = deps({ refreshQuote: jest.fn(async () => refreshed) })
     await executeXSwapQuote(quote({ expiresAt: NOW + 5_000 }), d)
     expect(d.refreshQuote).toHaveBeenCalledWith('q1', undefined)
+  })
+})
+
+describe('exact output (x-swap-api#63)', () => {
+  const MAX_IN = '105'
+  /** An ERC-20 exact-output V4 swap: quoted input 100, at most 105, exactly 99 out. */
+  const exactOut = (overrides: Partial<XSwapQuote> = {}) =>
+    localQuote({
+      type: 'EXACT_OUTPUT',
+      inputAmount: '100',
+      amountInMax: MAX_IN,
+      outputAmount: '99',
+      minOutputAmount: '99',
+      amountOut: '99',
+      legs: [{ ...MOCK_V4_HOOKLESS_LEG, amountInMax: MAX_IN }],
+      txs: [approve(PERMIT2), permit2Approve(ROUTER, TOKEN, 105n), deposit('0xdead', ROUTER)],
+      permit: permit({ amount: MAX_IN }),
+      ...overrides,
+    })
+
+  describe('native input', () => {
+    const nativeExactOut = (overrides: Partial<XSwapQuote> = {}) =>
+      exactOut({
+        tokenIn: { chainId: CHAIN, address: XSWAP_NATIVE_ADDRESS },
+        inputAmount: MOCK_V4_EXACT_OUT_LEG.amountIn,
+        amountInMax: MOCK_V4_EXACT_OUT_LEG.amountInMax,
+        outputAmount: MOCK_V4_EXACT_OUT_LEG.minOut,
+        minOutputAmount: MOCK_V4_EXACT_OUT_LEG.minOut,
+        amountOut: MOCK_V4_EXACT_OUT_LEG.minOut,
+        legs: [MOCK_V4_EXACT_OUT_LEG],
+        txs: [{ ...deposit('0x1004', ROUTER), value: MOCK_V4_EXACT_OUT_LEG.amountInMax as string }],
+        permit: undefined,
+        ...overrides,
+      })
+
+    it('sends the deposit alone with amountInMax as value', async () => {
+      const d = deps()
+      await executeXSwapQuote(nativeExactOut(), d)
+      expect(d.sent).toHaveLength(1)
+      expect(d.sent[0].value).toBe(MOCK_V4_EXACT_OUT_LEG.amountInMax)
+    })
+
+    it('rejects a value that is not amountInMax', () => {
+      const q = nativeExactOut({
+        txs: [{ ...deposit('0x1004', ROUTER), value: MOCK_V4_EXACT_OUT_LEG.amountIn }],
+      })
+      expect(() => planXSwapTxs(q)).toThrow(XSwapPlanError)
+    })
+  })
+
+  it('approves Permit2 and signs a permit for amountInMax', async () => {
+    const d = deps({
+      permitQuote: jest.fn(async () =>
+        signedQuote({ ...exactOut(), quoteId: 'q-signed', txs: [deposit('0xsigned', ROUTER)], permit: undefined }),
+      ),
+    })
+    await expect(executeXSwapQuote(exactOut(), d)).resolves.toBe(order)
+    expect(d.signPermit).toHaveBeenCalledWith(permit({ amount: MAX_IN }))
+    expect(d.sent.map((t) => t.data)).toEqual([approve(PERMIT2).data, '0xsigned'])
+  })
+
+  it.each([
+    ['a permit for the quoted input only', { permit: permit({ amount: '100' }) }],
+    [
+      'a Permit2 allowance below amountInMax',
+      { txs: [approve(PERMIT2), permit2Approve(ROUTER, TOKEN, 100n), deposit('0xdead', ROUTER)] },
+    ],
+    ['no amountInMax', { amountInMax: undefined }],
+    ['an amountInMax below the quoted input', { amountInMax: '99' }],
+    ['an output that is not exact', { minOutputAmount: '98' }],
+  ])('rejects %s', (_, overrides) => {
+    expect(() => planXSwapTxs(exactOut(overrides as Partial<XSwapQuote>))).toThrow(XSwapPlanError)
+  })
+
+  describe('refresh', () => {
+    const shown = () => exactOut({ expiresAt: NOW + 5_000, txs: [deposit('0xdead', ROUTER)], permit: undefined })
+    const refreshed = (overrides: Partial<XSwapQuote>) =>
+      exactOut({
+        quoteId: 'q2',
+        expiresAt: NOW + 30_000,
+        txs: [deposit('0xbeef', ROUTER)],
+        permit: undefined,
+        ...overrides,
+      })
+
+    it('accepts a new quoted input within the amountInMax shown', async () => {
+      const d = deps({ refreshQuote: jest.fn(async () => refreshed({ inputAmount: '101', amountInMax: '104' })) })
+      await executeXSwapQuote(shown(), d)
+      expect(d.sent.map((t) => t.data)).toEqual(['0xbeef'])
+    })
+
+    it.each([
+      ['spends more than the amountInMax shown', { amountInMax: '106' }, 'price'],
+      ['buys another output', { outputAmount: '100', minOutputAmount: '100', amountOut: '100' }, 'route'],
+      ['turns into an exact input', { type: 'EXACT_INPUT', amountInMax: undefined, amountOut: undefined }, 'route'],
+    ])('stops when it %s', async (_, overrides, reason) => {
+      const d = deps({ refreshQuote: jest.fn(async () => refreshed(overrides as Partial<XSwapQuote>)) })
+      const error = await executeXSwapQuote(shown(), d).catch((e) => e)
+      expect(error).toBeInstanceOf(XSwapQuoteChangedError)
+      expect(error.reason).toBe(reason)
+      expect(d.sent).toHaveLength(0)
+    })
   })
 })

@@ -30,7 +30,7 @@ import { getXSwapFeeOverrides } from 'state/xswap/fees'
 import { useXSwapRequote } from 'state/xswap/hooks'
 import { useAddXSwapOrderToHistory, useXSwapTxAdder } from 'state/xswap/transactions'
 import { XSwapOrder, XSwapPermitTypedData, XSwapQuote, XSwapTx } from 'state/xswap/types'
-import { getXSwapFlow } from 'state/xswap/utils'
+import { getXSwapFlow, isXSwapExactOutput } from 'state/xswap/utils'
 import styled from 'styled-components'
 import { ThemedText } from 'theme/components'
 import { InterfaceChainId } from 'uniswap/src/types/chains'
@@ -238,7 +238,8 @@ export function XSwapExecutePanel({
     selected.tokenIn.address,
     selected.tokenOut.chainId,
     selected.tokenOut.address,
-    selected.inputAmount,
+    // An exact-output re-quote moves the quoted input, not the amount the user asked for.
+    isXSwapExactOutput(selected) ? `out:${selected.minOutputAmount}` : selected.inputAmount,
     selected.recipient ?? '',
   ].join('|')
   useEffect(() => {

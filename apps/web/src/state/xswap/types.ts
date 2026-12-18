@@ -74,6 +74,9 @@ export type XSwapTx = {
   gasLimit?: string
 }
 
+/** `EXACT_INPUT`: `amount` is the input to spend. `EXACT_OUTPUT`: `amount` is the output to receive exactly. */
+type XSwapTradeType = 'EXACT_INPUT' | 'EXACT_OUTPUT'
+
 type XSwapShape = 'bridge' | 'swap-bridge' | 'bridge-swap' | 'swap-bridge-swap' | 'swap'
 
 /** Uniswap V4 pool identity: the pool is its key, not its pair and fee (one pair can have several pools). */
@@ -120,6 +123,8 @@ export type XSwapSwapLeg = {
   /** The backend's view of the hook. The UI checks `hooks` against its own allowlist instead. */
   hookStatus?: 'none' | 'allowlisted' | 'unlisted'
   hookName?: string
+  /** EXACT_OUTPUT, first leg only: the most the leg may spend (`amountIn` is the quoted input). */
+  amountInMax?: string
 }
 
 /** One leg of a quoted route, in execution order. */
@@ -158,9 +163,21 @@ export type XSwapQuote = {
   tokenOut: { chainId: number; address: XSwapTokenRef }
   /** Who the output goes to: the request's `recipient`, else the swapper. Unset by an API older than #228. */
   recipient?: string
+  /** The request's type. Unset by an API older than x-swap-api#63, which quotes EXACT_INPUT only. */
+  type?: XSwapTradeType
+  /** EXACT_INPUT: the input spent. EXACT_OUTPUT: the quoted input, what the swap is expected to pull. */
   inputAmount: string
+  /** Expected output; EXACT_OUTPUT: the exact output. */
   outputAmount: string
+  /** Output the swap enforces; EXACT_OUTPUT: the exact output. */
   minOutputAmount: string
+  /** EXACT_OUTPUT only: the exact output the recipient gets (the request's `amount`). */
+  amountOut?: string
+  /**
+   * EXACT_OUTPUT only: the most the swap may pull, `inputAmount` plus the slippage. The `value` of a native input (the
+   * change is swept back in the same tx), the Permit2 approval and permit amount of an ERC-20 input.
+   */
+  amountInMax?: string
   priceImpactBps: number
   fees: { lp: string; relayer: string; gas: string; app: string }
   etaSec: number
@@ -179,13 +196,19 @@ export type XSwapQuote = {
 
 type XSwapRejection = { provider: string; reason: string }
 
-/** `POST /v1/quote` body. Amounts are base units as decimal strings; only EXACT_INPUT is supported. */
+/** `POST /v1/quote` body. Amounts are base units as decimal strings. */
 export type XSwapQuoteRequest = {
   tokenIn: XSwapTokenRef
   tokenInChainId: number
   tokenOut: XSwapTokenRef
   tokenOutChainId: number
+  /** Base units of `tokenIn` for EXACT_INPUT, of `tokenOut` for EXACT_OUTPUT. */
   amount: string
+  /**
+   * Unset is EXACT_INPUT. EXACT_OUTPUT is quoted by the xswap source only, same-chain, over plain Uniswap V4 routes;
+   * anything else answers `no_route` (x-swap-api#63).
+   */
+  type?: XSwapTradeType
   swapper: string
   /** Pays the output to another address; unset pays the swapper. Refunds always go to the swapper. */
   recipient?: string

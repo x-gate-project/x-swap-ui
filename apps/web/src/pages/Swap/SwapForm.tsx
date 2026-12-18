@@ -66,8 +66,10 @@ import {
 import { XSwapOrder } from 'state/xswap/types'
 import {
   getXSwapDestinationStatus,
+  isXSwapExactOutput,
   parseXSwapRecipient,
   pickDefaultXSwapRoute,
+  xswapMaxInput,
   xswapNativeValue,
 } from 'state/xswap/utils'
 import { useTheme } from 'styled-components'
@@ -330,8 +332,8 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
 
   // x-swap API quote, on chains the API enables; other chains keep the client-side router. The API classifies the
   // pair (`local` is a same-chain swap, any other route class a cross-chain order) and builds the txs of both, so on API
-  // chains every swap goes through the API's execute panel. It only quotes exact input, so the output amount field is
-  // read-only on API chains.
+  // chains every swap goes through the API's execute panel. Typing the output asks for an exact output (x-swap-api#63):
+  // only xswap same-chain V4 routes quote it, anything else answers `no_route` with a message saying so.
   const xswapChainMode = useXSwapChainMode(chainId)
   // While the API chain list loads, treat the chain as an API chain so the form cannot swap through the router first.
   const usesXSwapApi = xswapChainMode !== 'legacy'
@@ -378,29 +380,18 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
   )
   const xswapChainName = useXSwapChainName()
   const xswapQuote = useXSwapQuote({
-    enabled: xswapChainMode === 'api' && !showWrap && independentField === Field.INPUT,
+    enabled: xswapChainMode === 'api' && !showWrap,
     // Keep the quote being sent while the user executes it.
     frozen: xswapExecuting,
     inputCurrency: currencies[Field.INPUT],
     outputCurrency: currencies[Field.OUTPUT],
     inputAmount: parsedAmounts[Field.INPUT],
+    outputAmount: independentField === Field.OUTPUT ? parsedAmounts[Field.OUTPUT] : undefined,
     swapper: account.address,
     recipient: xswapRecipientInvalid ? xswapLastValidRecipient.current : xswapRecipient,
     slippage: userSlippageTolerance === SlippageTolerance.Auto ? undefined : userSlippageTolerance,
   })
   const xswapQuoteError = xswapQuote.status === 'error' ? xswapQuote.message : undefined
-
-  useEffect(() => {
-    // The API only quotes exact input: an exact output amount (e.g. `exactField=output` in the URL) would leave the
-    // read-only output field set and the swap button disabled with no way out.
-    if (usesXSwapApi && independentField === Field.OUTPUT) {
-      setSwapState((state) => ({
-        ...state,
-        independentField: Field.INPUT,
-        typedValue: '',
-      }))
-    }
-  }, [independentField, setSwapState, usesXSwapApi])
 
   const xswapResponse = xswapQuote.status === 'success' ? xswapQuote.response : undefined
   const xswapTokenLookup = useXSwapTokenLookup([currencies[Field.INPUT]?.chainId, currencies[Field.OUTPUT]?.chainId])
@@ -460,6 +451,12 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
     if (xswapExecuting || !xswapSelectedQuote?.executable || !balance) {
       return undefined
     }
+    // An exact output may spend up to `amountInMax`, not just the quoted input: the router's own balance check only
+    // covers exact input (a native input's `value` below is `amountInMax` already).
+    const maxInput = isXSwapExactOutput(xswapSelectedQuote) ? xswapMaxInput(xswapSelectedQuote) : undefined
+    if (maxInput !== undefined && BigInt(balance.quotient.toString()) < BigInt(maxInput)) {
+      return <Trans i18nKey="common.insufficientTokenBalance.error" values={{ tokenSymbol: balance.currency.symbol }} />
+    }
     const value = xswapNativeValue(xswapSelectedQuote)
     if (balance.currency.isNative) {
       return BigInt(balance.quotient.toString()) < value ? (
@@ -476,6 +473,14 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
       ? CurrencyAmount.fromRawAmount(outputCurrency, xswapSelectedQuote.outputAmount)
       : undefined
   }, [currencies, xswapSelectedQuote])
+  // Exact output: the input field shows the selected route's expected input (`amountInMax` is in the details).
+  const xswapExactOutput = usesXSwapApi && !showWrap && independentField === Field.OUTPUT
+  const xswapExpectedInput = useMemo(() => {
+    const inputCurrency = currencies[Field.INPUT]
+    return xswapExactOutput && xswapSelectedQuote && inputCurrency && isXSwapExactOutput(xswapSelectedQuote)
+      ? CurrencyAmount.fromRawAmount(inputCurrency, xswapSelectedQuote.inputAmount)
+      : undefined
+  }, [currencies, xswapExactOutput, xswapSelectedQuote])
   // API counterpart of the router's details dropdown: shown while quoting and once a route is back.
   const showXSwapDetails =
     usesXSwapApi && userHasSpecifiedInputOutput && (xswapQuote.status === 'loading' || Boolean(xswapResponse))
@@ -756,7 +761,13 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
             <SwapCurrencyInputPanel
               label={<Trans i18nKey="common.sell.label" />}
               disabled={disableTokenInputs || xswapExecuting}
-              value={formattedAmounts[Field.INPUT]}
+              value={
+                xswapExactOutput
+                  ? xswapExpectedInput
+                    ? formatCurrencyAmount({ amount: xswapExpectedInput, type: NumberType.SwapTradeAmount })
+                    : ''
+                  : formattedAmounts[Field.INPUT]
+              }
               showMaxButton={showMaxButton}
               currency={currencies[Field.INPUT] ?? null}
               onUserInput={handleTypeInput}
@@ -766,7 +777,11 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
               otherCurrency={currencies[Field.OUTPUT]}
               currencySearchFilters={SWAP_FORM_CURRENCY_SEARCH_FILTERS}
               id={InterfaceSectionName.CURRENCY_INPUT_PANEL}
-              loading={independentField === Field.OUTPUT && routeIsSyncing}
+              loading={
+                usesXSwapApi && !showWrap
+                  ? xswapExactOutput && xswapQuote.status === 'loading'
+                  : independentField === Field.OUTPUT && routeIsSyncing
+              }
               ref={inputCurrencyNumericalInputRef}
             />
           </Trace>
@@ -803,11 +818,11 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
             <Trace section={InterfaceSectionName.CURRENCY_OUTPUT_PANEL}>
               <SwapCurrencyInputPanel
                 value={
-                  xswapOutput
-                    ? formatCurrencyAmount({ amount: xswapOutput, type: NumberType.SwapTradeAmount })
-                    : usesXSwapApi && !showWrap
-                      ? ''
-                      : formattedAmounts[Field.OUTPUT]
+                  usesXSwapApi && !showWrap && !xswapExactOutput
+                    ? xswapOutput
+                      ? formatCurrencyAmount({ amount: xswapOutput, type: NumberType.SwapTradeAmount })
+                      : ''
+                    : formattedAmounts[Field.OUTPUT]
                 }
                 disabled={disableTokenInputs || xswapExecuting}
                 onUserInput={handleTypeOutput}
@@ -823,25 +838,19 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
                 id={InterfaceSectionName.CURRENCY_OUTPUT_PANEL}
                 loading={
                   usesXSwapApi && !showWrap
-                    ? xswapQuote.status === 'loading'
+                    ? !xswapExactOutput && xswapQuote.status === 'loading'
                     : independentField === Field.INPUT && routeIsSyncing
                 }
                 numericalInputSettings={{
                   // We disable numerical input here if the selected token has tax, since we cannot guarantee exact_outputs for FOT tokens.
-                  // The x-swap API only quotes exact input, so the output is read-only on API chains.
-                  disabled: inputTokenHasTax || outputTokenHasTax || usesXSwapApi,
+                  disabled: inputTokenHasTax || outputTokenHasTax,
                   // Focus the input currency panel if the user tries to type into the disabled output currency panel
                   onDisabledClick: () => inputCurrencyNumericalInputRef.current?.focus(),
-                  disabledTooltipBody:
-                    inputTokenHasTax || outputTokenHasTax ? (
-                      <OutputTaxTooltipBody
-                        currencySymbol={currencies[inputTokenHasTax ? Field.INPUT : Field.OUTPUT]?.symbol}
-                      />
-                    ) : (
-                      <ThemedText.LabelMicro color="textPrimary">
-                        <Trans i18nKey="xswap.swap.exactInputOnly" />
-                      </ThemedText.LabelMicro>
-                    ),
+                  disabledTooltipBody: (
+                    <OutputTaxTooltipBody
+                      currencySymbol={currencies[inputTokenHasTax ? Field.INPUT : Field.OUTPUT]?.symbol}
+                    />
+                  ),
                 }}
               />
             </Trace>

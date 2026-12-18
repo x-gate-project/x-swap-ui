@@ -27,7 +27,13 @@ import { useUserSlippageTolerance } from 'state/user/hooks'
 import { SlippageTolerance } from 'state/user/types'
 import { XSwapTokenLookup } from 'state/xswap/hooks'
 import { XSwapLeg, XSwapQuote } from 'state/xswap/types'
-import { formatXSwapEta, formatXSwapUnits, xswapBridgeNativeFee, xswapQuoteRecipient } from 'state/xswap/utils'
+import {
+  formatXSwapEta,
+  formatXSwapUnits,
+  isXSwapExactOutput,
+  xswapBridgeNativeFee,
+  xswapQuoteRecipient,
+} from 'state/xswap/utils'
 import styled, { DefaultTheme, useTheme } from 'styled-components'
 import { ThemedText } from 'theme/components'
 import { NumberType, useFormatter } from 'utils/formatNumbers'
@@ -108,8 +114,17 @@ type Props = {
   onSelectRoute: (routeKey: string) => void
 }
 
-/** Slippage the API applied: how far `minOutputAmount` is below `outputAmount`. */
+/**
+ * Slippage the API applied: how far `minOutputAmount` is below `outputAmount`, or for an exact-output quote how far
+ * `amountInMax` is above the quoted input.
+ */
 function quoteSlippage(quote: XSwapQuote): Percent | undefined {
+  if (isXSwapExactOutput(quote)) {
+    const input = BigInt(quote.inputAmount)
+    return input > 0n && quote.amountInMax !== undefined
+      ? new Percent((BigInt(quote.amountInMax) - input).toString(), input.toString())
+      : undefined
+  }
   const out = BigInt(quote.outputAmount)
   if (out === 0n) {
     return undefined
@@ -119,7 +134,8 @@ function quoteSlippage(quote: XSwapQuote): Percent | undefined {
 
 /**
  * x-swap API counterpart of `SwapDetailsDropdown`, same-chain and cross-chain: the rate, then price impact, max slippage, minimum output, fees,
- * estimated time and order routing (with its legs) of the selected route, and the other routes to pick from.
+ * estimated time and order routing (with its legs) of the selected route, and the other routes to pick from. An
+ * exact-output route shows its expected input and the maximum sold (`amountInMax`) in place of the minimum output.
  */
 export function XSwapDetailsDropdown({
   routes,
@@ -196,10 +212,16 @@ export function XSwapDetailsDropdown({
         `${t('xswap.route.fee.gas')}: ${formatXSwapUnits(selected.fees.gas, 18)} ${nativeSymbol(selected.tokenIn.chainId)}`,
       )
     }
+    const exactOutput = isXSwapExactOutput(selected)
     return {
       priceImpact: new Percent(selected.priceImpactBps, 10_000),
       slippage: quoteSlippage(selected),
       minOutput: CurrencyAmount.fromRawAmount(outputCurrency, selected.minOutputAmount),
+      expectedInput: exactOutput ? CurrencyAmount.fromRawAmount(inputCurrency, selected.inputAmount) : undefined,
+      maxInput:
+        exactOutput && selected.amountInMax !== undefined
+          ? CurrencyAmount.fromRawAmount(inputCurrency, selected.amountInMax)
+          : undefined,
       fees,
       feeBreakdown,
       // The token the user holds if the destination swap fails: a wrapped native stays wrapped, so no leg lookup.
@@ -208,7 +230,7 @@ export function XSwapDetailsDropdown({
           ? formatXSwapTokenSymbol(lookup, nativeSymbol, selected.tokenOut.chainId, selected.fallbackToken)
           : undefined,
     }
-  }, [legLookup, lookup, nativeSymbol, outputCurrency, selected])
+  }, [inputCurrency, legLookup, lookup, nativeSymbol, outputCurrency, selected])
 
   const canOpen = Boolean(selected)
   // A same-chain swap is one leg the rows above already describe; any route with a bridge shows its legs.
@@ -267,19 +289,53 @@ export function XSwapDetailsDropdown({
                 }}
               />
             )}
-            <DetailLineItem
-              syncing={syncing}
-              LineItem={{
-                Label: () => <Trans i18nKey="swap.receive.atLeast" />,
-                Value: () => (
-                  <>
-                    {formatCurrencyAmount({ amount: details.minOutput, type: NumberType.SwapDetailsAmount })}{' '}
-                    {outputCurrency.symbol}
-                  </>
-                ),
-                loaderWidth: 70,
-              }}
-            />
+            {details.expectedInput ? (
+              <>
+                <DetailLineItem
+                  syncing={syncing}
+                  LineItem={{
+                    Label: () => <>{t('xswap.route.expectedIn')}</>,
+                    Value: () => (
+                      <span data-testid="xswap-expected-input">
+                        {formatCurrencyAmount({ amount: details.expectedInput, type: NumberType.SwapDetailsAmount })}{' '}
+                        {inputCurrency.symbol}
+                      </span>
+                    ),
+                    loaderWidth: 70,
+                  }}
+                />
+                {details.maxInput && (
+                  <DetailLineItem
+                    syncing={syncing}
+                    LineItem={{
+                      Label: () => <>{t('xswap.route.maxSold')}</>,
+                      TooltipBody: () => <>{t('xswap.route.maxSold.tooltip')}</>,
+                      Value: () => (
+                        <span data-testid="xswap-max-input">
+                          {formatCurrencyAmount({ amount: details.maxInput, type: NumberType.SwapDetailsAmount })}{' '}
+                          {inputCurrency.symbol}
+                        </span>
+                      ),
+                      loaderWidth: 70,
+                    }}
+                  />
+                )}
+              </>
+            ) : (
+              <DetailLineItem
+                syncing={syncing}
+                LineItem={{
+                  Label: () => <Trans i18nKey="swap.receive.atLeast" />,
+                  Value: () => (
+                    <>
+                      {formatCurrencyAmount({ amount: details.minOutput, type: NumberType.SwapDetailsAmount })}{' '}
+                      {outputCurrency.symbol}
+                    </>
+                  ),
+                  loaderWidth: 70,
+                }}
+              />
+            )}
             <DetailLineItem
               syncing={syncing}
               LineItem={{
@@ -354,12 +410,15 @@ export function XSwapDetailsDropdown({
                       {!route.executable && ` · ${t('xswap.route.quoteOnly')}`}
                       {` · ~${formatXSwapEta(route.etaSec)}`}
                     </ThemedText.BodySmall>
+                    {/* Exact output: every route buys the same amount, so a route is compared by what it spends. */}
                     <ThemedText.BodySmall>
                       {formatCurrencyAmount({
-                        amount: CurrencyAmount.fromRawAmount(outputCurrency, route.outputAmount),
+                        amount: isXSwapExactOutput(route)
+                          ? CurrencyAmount.fromRawAmount(inputCurrency, route.inputAmount)
+                          : CurrencyAmount.fromRawAmount(outputCurrency, route.outputAmount),
                         type: NumberType.SwapDetailsAmount,
                       })}{' '}
-                      {outputCurrency.symbol}
+                      {isXSwapExactOutput(route) ? inputCurrency.symbol : outputCurrency.symbol}
                     </ThemedText.BodySmall>
                   </RouteOption>
                 ))}
