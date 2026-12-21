@@ -15,12 +15,12 @@ LIVE_ENV_FILE=/path/to/.env yarn e2e:live -g "sgUSDC"   # matching routes only
 LIVE_ENV_FILE=/path/to/.env LIVE_QUOTE_ONLY=1 yarn e2e:live   # quote and check every route, send nothing
 ```
 
-| Variable          | Meaning                                                                                                                                                   |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LIVE_ENV_FILE`   | Required. A dotenv file with `KEY` (the wallet's private key) and `RPC_SEPOLIA`. The file is read at run time, and the key never leaves the Node process. |
-| `LIVE_BASE_URL`   | The UI under test. Default `http://35.239.192.88:8081` (the testnet VM).                                                                                  |
-| `LIVE_OUT_DIR`    | Screenshots and traces. Default `e2e-live/.results`, which Playwright empties at the start of each run.                                                   |
-| `LIVE_QUOTE_ONLY` | Set to stop each route once its Stargate route and execute button are checked. Quotes are free.                                                           |
+| Variable          | Meaning                                                                                                                                                                                                         |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LIVE_ENV_FILE`   | Required. A dotenv file with `KEY` (the wallet's private key), `RPC_SEPOLIA` for the Sepolia routes, and optionally `RPC_JOC_SANDBOX`. The file is read at run time, and the key never leaves the Node process. |
+| `LIVE_BASE_URL`   | The UI under test. Default `http://35.239.192.88:8081` (the testnet VM).                                                                                                                                        |
+| `LIVE_OUT_DIR`    | Screenshots and traces. Default `e2e-live/.results`, which Playwright empties at the start of each run.                                                                                                         |
+| `LIVE_QUOTE_ONLY` | Set to stop each route once its Stargate route and execute button are checked. Quotes are free.                                                                                                                 |
 
 To test a UI branch before it is deployed, run the dev server against the testnet API and point `LIVE_BASE_URL` at it:
 
@@ -28,6 +28,42 @@ To test a UI branch before it is deployed, run the dev server against the testne
 XSWAP_API_PROXY_TARGET=http://35.239.192.88:8081/api/xswap REACT_APP_XSWAP_API_URL=/api/xswap/v1 yarn start
 LIVE_ENV_FILE=/path/to/.env LIVE_BASE_URL=http://localhost:3000 yarn e2e:live
 ```
+
+## JOC sandbox V4
+
+`v4Sandbox.live.spec.ts` swaps through Uniswap V4 pools on the JOC sandbox (chain 1337) in `api` mode (#128, with
+the Permit2 flow of #133). The testnet VM does not serve chain 1337 yet, so run the API and the UI locally:
+
+1. x-swap API from x-gate-project/x-swap-api#61 (`feature/v4-routing`), with `RPC_1337_PRIMARY=https://rpc-1.sandbox1.japanopenchain.org:8545/`
+   in `apps/api/.env` and `apps/tracker/.env`. Start the api (here on port 3001) and the tracker.
+2. The UI with the sandbox chain on:
+
+   ```bash
+   REACT_APP_ENABLE_JOC_SANDBOX=true XSWAP_API_PROXY_TARGET=http://localhost:3001 REACT_APP_XSWAP_API_URL=/api/xswap/v1 yarn start
+   ```
+
+3. Run it. `KEY` funds the run's wallet; `RPC_JOC_SANDBOX` is optional (default the public sandbox RPC):
+
+   ```bash
+   LIVE_ENV_FILE=/path/to/.env LIVE_BASE_URL=http://localhost:3000 yarn e2e:live v4Sandbox
+   ```
+
+Each run makes a fresh wallet and funds it from `KEY` with 1 JOC and 5 XTA (XTA has a public `mint`), so the first
+ERC-20 swap starts with no allowance at all. The tests share that wallet and run in order:
+
+| Test                | Route                                                                    | The wallet is asked for                                | Router commands                     |
+| ------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------ | ----------------------------------- |
+| `xta-xtb-first`     | 0.01 XTA → XTB, V4 XTA/XTB 0.25 %                                        | approve(Permit2), a `PermitSingle` signature, the swap | `0x0a10` (PERMIT2_PERMIT + V4_SWAP) |
+| `xta-xtb-allowance` | same, after the test grants the router a 1 XTA allowance through Permit2 | the swap only, no signature                            | `0x10`                              |
+| `joc-xta`           | 0.01 JOC → XTA, V4 WJOCT/XTA dynamic fee                                 | the swap only, JOC as `value`                          | `0x0b10` (WRAP_ETH + V4_SWAP)       |
+| `joc-xta-exact-out` | JOC → exactly 0.005 XTA, V4 JOC/XTA native pool                          | the swap only, `value` = `amountInMax`                 | `0x1004` (V4_SWAP + SWEEP)          |
+| `xta-joc`           | 1 XTA → JOC, V4 JOC/XTA native pool                                      | approve(Permit2), a `PermitSingle` signature, the swap | `0x0a10`                            |
+
+Each test checks that the route details show `Uniswap v4` with the pool fee, that the order ends `Completed` within the
+5-minute budget, the approvals, signatures and router commands above, and the balances: at least the quoted minimum
+received (exactly the output for exact output), and for the native exact output that the unspent JOC came back. The
+log ends with a markdown table of the txs and orders. Below 1 XTA the V3 XTA/WJOCT pool pays more for XTA → JOC and the
+route is not V4, hence the 1 XTA in `xta-joc`.
 
 ## Wallet funding
 
@@ -55,7 +91,7 @@ Sepolia.
 
 - `liveWallet.ts` injects an EIP-1193 provider, as `e2e/support/wallet.ts` does, and sets `__XSWAP_E2E__` so the app
   connects on load. It signs with the key and sends to the real RPCs. Every other request is forwarded to the RPC of the
-  current chain. Sepolia and Arbitrum Sepolia are the only chains it knows.
+  current chain. It knows Sepolia, Arbitrum Sepolia and the JOC sandbox.
 - `stargateRoute.ts` quotes a pair on the swap page, picks the Stargate route when the details list more than one, checks
   that the bridge leg reads `via Stargate` with a LayerZero fee, executes, and expects the order to end `Completed`. It
   logs the wallet's transactions, the quote and order calls, and the tracker's text, and saves screenshots of each step.

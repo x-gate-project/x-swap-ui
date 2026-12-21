@@ -12,7 +12,7 @@ const WRAP_UP_MS = 20_000
  * A token of the swap form. `address` picks an ERC-20 by address: Sepolia lists two USDC (Circle's and Stargate's test
  * token) and two USDT, Arbitrum Sepolia two USDC, under one symbol.
  */
-type Side = { symbol: string; address?: string; chain?: string }
+export type Side = { symbol: string; address?: string; chain?: string }
 
 type LiveRoute = {
   name: string
@@ -29,7 +29,7 @@ type LiveRoute = {
   showTestnets?: boolean
 }
 
-async function showTestnets(page: Page) {
+export async function showTestnets(page: Page) {
   await page.getByTestId('web3-status-connected').click()
   await page.getByTestId('wallet-settings').click()
   const toggle = page.getByTestId('testnets-toggle')
@@ -40,7 +40,7 @@ async function showTestnets(page: Page) {
   await page.keyboard.press('Escape')
 }
 
-async function pickToken(page: Page, swap: SwapPage, panel: 'input' | 'output', side: Side) {
+export async function pickToken(page: Page, swap: SwapPage, panel: 'input' | 'output', side: Side) {
   await (panel === 'input' ? swap.input : swap.output).locator('.open-currency-select-button').click()
   if (side.chain && panel === 'output') {
     await swap.chainChip(side.chain).click()

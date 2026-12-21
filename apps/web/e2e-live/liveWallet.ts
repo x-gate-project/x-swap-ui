@@ -4,9 +4,13 @@ import { Chain, Hex, createWalletClient, http, numberToHex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { arbitrumSepolia, sepolia } from 'viem/chains'
 
+import { jocSandbox } from './jocSandbox'
+
 type WalletRequest = { method: string; params?: unknown[] }
 type WalletResponse = { result?: unknown; error?: { code: number; message: string }; chainChanged?: string }
-type SentTx = { chainId: number; hash: Hex; to: string; value: bigint }
+type SentTx = { chainId: number; hash: Hex; to: string; value: bigint; data?: Hex }
+/** An EIP-712 signature the wallet gave, e.g. a Permit2 `PermitSingle`. */
+type SignedTypedData = { chainId: number; primaryType: string; message: Record<string, unknown> }
 
 function loadEnv(path: string): Record<string, string> {
   const env: Record<string, string> = {}
@@ -19,26 +23,39 @@ function loadEnv(path: string): Record<string, string> {
   return env
 }
 
-/**
- * A real EIP-1193 wallet for a live run: signs with the key in LIVE_ENV_FILE (`KEY`, `RPC_SEPOLIA`) and sends to the
- * testnets. Reads the app's wallet client makes itself go to the same RPCs.
- */
-export function liveWallet(initialChainId: number = sepolia.id) {
+/** The dotenv file of a live run (`LIVE_ENV_FILE`), with `KEY` normalized to a 0x private key. */
+export function liveEnv(): Record<string, string> & { KEY: Hex } {
   if (!process.env.LIVE_ENV_FILE) {
-    throw new Error('set LIVE_ENV_FILE to a dotenv file with KEY and RPC_SEPOLIA')
+    throw new Error('set LIVE_ENV_FILE to a dotenv file with KEY (and RPC_SEPOLIA for the Sepolia routes)')
   }
   const env = loadEnv(process.env.LIVE_ENV_FILE)
-  if (!env.KEY || !env.RPC_SEPOLIA) {
-    throw new Error(`${process.env.LIVE_ENV_FILE} needs KEY and RPC_SEPOLIA`)
+  if (!env.KEY) {
+    throw new Error(`${process.env.LIVE_ENV_FILE} needs KEY`)
   }
-  const key = (env.KEY.startsWith('0x') ? env.KEY : `0x${env.KEY}`) as Hex
-  const account = privateKeyToAccount(key)
+  return { ...env, KEY: (env.KEY.startsWith('0x') ? env.KEY : `0x${env.KEY}`) as Hex }
+}
+
+/**
+ * A real EIP-1193 wallet for a live run: signs with the key in LIVE_ENV_FILE (`KEY`), or with `key` when given, and
+ * sends to the testnets: Sepolia (`RPC_SEPOLIA`), Arbitrum Sepolia and the JOC sandbox (`RPC_JOC_SANDBOX`, default its
+ * public RPC). Reads the app's wallet client makes itself go to the same RPCs.
+ */
+export function liveWallet(initialChainId: number = sepolia.id, key?: Hex) {
+  const env = liveEnv()
+  const account = privateKeyToAccount(key ?? env.KEY)
   const chains: Record<number, { chain: Chain; rpc: string }> = {
-    [sepolia.id]: { chain: sepolia, rpc: env.RPC_SEPOLIA },
     [arbitrumSepolia.id]: { chain: arbitrumSepolia, rpc: 'https://sepolia-rollup.arbitrum.io/rpc' },
+    [jocSandbox.id]: { chain: jocSandbox, rpc: env.RPC_JOC_SANDBOX || jocSandbox.rpcUrls.default.http[0] },
+  }
+  if (env.RPC_SEPOLIA) {
+    chains[sepolia.id] = { chain: sepolia, rpc: env.RPC_SEPOLIA }
+  }
+  if (!chains[initialChainId]) {
+    throw new Error(`chain ${initialChainId} not in the live wallet (Sepolia needs RPC_SEPOLIA in LIVE_ENV_FILE)`)
   }
   let chainId: number = initialChainId
   const sent: SentTx[] = []
+  const signed: SignedTypedData[] = []
   const log: string[] = []
 
   async function rpc(method: string, params: unknown[]) {
@@ -90,7 +107,7 @@ export function liveWallet(initialChainId: number = sepolia.id) {
             value,
             gas: tx.gas ? BigInt(tx.gas) : undefined,
           })
-          sent.push({ chainId, hash, to: tx.to, value })
+          sent.push({ chainId, hash, to: tx.to, value, data: tx.data })
           log.push(`send ${chainId} ${tx.to} value=${value} -> ${hash}`)
           return { result: hash }
         }
@@ -100,6 +117,7 @@ export function liveWallet(initialChainId: number = sepolia.id) {
           const data = typeof params[1] === 'string' ? JSON.parse(params[1] as string) : params[1]
           const { domain, types, primaryType, message } = data
           delete types.EIP712Domain
+          signed.push({ chainId, primaryType, message })
           log.push(`signTypedData ${primaryType}`)
           return { result: await account.signTypedData({ domain, types, primaryType, message }) }
         }
@@ -150,5 +168,5 @@ export function liveWallet(initialChainId: number = sepolia.id) {
     )
   }
 
-  return { address: account.address, sent, log, install }
+  return { address: account.address, sent, signed, log, install }
 }
