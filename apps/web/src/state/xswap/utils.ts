@@ -189,6 +189,16 @@ export function xswapMaxInput(quote: Pick<XSwapQuote, 'type' | 'inputAmount' | '
   return isXSwapExactOutput(quote) ? quote.amountInMax : quote.inputAmount
 }
 
+/**
+ * The native `value` an exact-output swap of the native token sends, of which the router refunds what the swap does
+ * not spend in the same tx (`V4_SWAP` + `SWEEP`, x-swap-ui#133): its `amountInMax`. Undefined for any other quote.
+ */
+export function xswapNativeRefundableInput(
+  quote: Pick<XSwapQuote, 'type' | 'inputAmount' | 'amountInMax' | 'tokenIn'>,
+): string | undefined {
+  return isXSwapExactOutput(quote) && isXSwapNativeAddress(quote.tokenIn.address) ? quote.amountInMax : undefined
+}
+
 /** Native value the quote's txs send: the input amount for a native input, plus a bridge's native fee (XGate). */
 export function xswapNativeValue(quote: XSwapQuote): bigint {
   return quote.txs.reduce((sum, tx) => sum + BigInt(tx.value || '0'), 0n)

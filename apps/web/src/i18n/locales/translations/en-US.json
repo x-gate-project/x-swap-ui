@@ -1145,6 +1145,7 @@
   "xswap.execute.error.reverted": "Transaction reverted",
   "xswap.execute.error.switchChain": "Switch your wallet to the input token's network",
   "xswap.execute.inProgress": "Confirm in your wallet…",
+  "xswap.execute.nativeRefund": "Your wallet sends up to {{amount}} {{symbol}}. The swap spends what it needs and refunds the rest in the same transaction.",
   "xswap.execute.quoteOnly": "Quote only: this route is not live yet, there is nothing to sign.",
   "xswap.execute.registering": "Transaction confirmed, registering the order…",
   "xswap.execute.step.approve": "Approve the input amount",

@@ -3,8 +3,17 @@ import { ButtonLight, ButtonPrimary } from 'components/Button'
 import { GrayCard } from 'components/Card'
 import Loader from 'components/Icons/LoadingSpinner'
 import { wagmiConfig } from 'components/Web3Provider/wagmi'
-import { XSwapUnlistedHookWarning } from 'components/swap/XSwap/XSwapRouteLegs'
-import { ErrorText, Label, Muted, Row, TxLink, xswapProviderName, xswapRouteKey } from 'components/swap/XSwap/shared'
+import { XSwapNativeRefundNote, XSwapUnlistedHookWarning } from 'components/swap/XSwap/XSwapRouteLegs'
+import {
+  ErrorText,
+  Label,
+  Muted,
+  Row,
+  TxLink,
+  useXSwapNativeSymbol,
+  xswapProviderName,
+  xswapRouteKey,
+} from 'components/swap/XSwap/shared'
 import confirmPriceImpactWithoutFee from 'components/swap/confirmPriceImpactWithoutFee'
 import useSelectChain from 'hooks/useSelectChain'
 import { t } from 'i18n'
@@ -297,11 +306,14 @@ export function XSwapExecutePanel({
   }, [addOrderToHistory, addTx, deps, onOrder, payee, requote, selected])
 
   const busy = Boolean(executing)
+  const nativeSymbol = useXSwapNativeSymbol()
 
   return (
     <Wrapper data-testid="xswap-execute">
       {/* A hook off the allowlist can change the fill: say so before the user signs. */}
       <XSwapUnlistedHookWarning legs={quote.legs} />
+      {/* Exact output of the native token: the wallet sends `amountInMax` and gets the unspent part back. */}
+      <XSwapNativeRefundNote quote={quote} nativeSymbol={nativeSymbol(quote.tokenIn.chainId)} />
       {!quote.executable ? (
         // Priced only: contracts are not deployed on this route yet, there is nothing to sign.
         <GrayCard style={{ textAlign: 'center' }} data-testid="xswap-quote-only">
