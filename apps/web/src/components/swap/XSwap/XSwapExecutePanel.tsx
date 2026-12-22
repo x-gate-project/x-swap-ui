@@ -3,8 +3,9 @@ import { ButtonLight, ButtonPrimary } from 'components/Button'
 import { GrayCard } from 'components/Card'
 import Loader from 'components/Icons/LoadingSpinner'
 import { wagmiConfig } from 'components/Web3Provider/wagmi'
-import confirmPriceImpactWithoutFee from 'components/swap/confirmPriceImpactWithoutFee'
+import { XSwapUnlistedHookWarning } from 'components/swap/XSwap/XSwapRouteLegs'
 import { ErrorText, Label, Muted, Row, TxLink, xswapProviderName, xswapRouteKey } from 'components/swap/XSwap/shared'
+import confirmPriceImpactWithoutFee from 'components/swap/confirmPriceImpactWithoutFee'
 import useSelectChain from 'hooks/useSelectChain'
 import { t } from 'i18n'
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
@@ -14,8 +15,8 @@ import { getXSwapErrorMessage, toXSwapError } from 'state/xswap/errors'
 import {
   XSwapApprovalTimeoutError,
   XSwapExecutionDeps,
-  XSwapPermitRejectedError,
   XSwapPayee,
+  XSwapPermitRejectedError,
   XSwapPlanError,
   XSwapQuoteChangedError,
   XSwapQuoteExpiredError,
@@ -298,6 +299,8 @@ export function XSwapExecutePanel({
 
   return (
     <Wrapper data-testid="xswap-execute">
+      {/* A hook off the allowlist can change the fill: say so before the user signs. */}
+      <XSwapUnlistedHookWarning legs={quote.legs} />
       {!quote.executable ? (
         // Priced only: contracts are not deployed on this route yet, there is nothing to sign.
         <GrayCard style={{ textAlign: 'center' }} data-testid="xswap-quote-only">
