@@ -110,8 +110,8 @@ export type XSwapSwapLeg = {
   path?: { tokens: string[]; fees?: number[] }
   /** The leg's pools: `uniswap-v4` legs and the Trading API's `uniswap` legs, which can mix V2/V3/V4 pools. */
   pools?: XSwapLegPool[]
-  // V4 pool fields (`uniswap-v4` legs only). MOCKED: the backend contract is agreed in x-swap-ui#120 / #127 but not
-  // merged in x-swap-api yet, so every field is optional and the names may still change. See `state/xswap/v4.ts`.
+  // V4 pool fields (`uniswap-v4` legs only), sent by an x-swap-api with V4 routing (x-swap-api#64). Optional: an older
+  // API omits them, and a leg through several pools has them in `pools[]` only. See `state/xswap/v4.ts`.
   /** `keccak256(abi.encode(PoolKey))`; sent back on refresh and permit to pin the quoted pools. */
   poolId?: string
   poolKey?: XSwapV4PoolKey

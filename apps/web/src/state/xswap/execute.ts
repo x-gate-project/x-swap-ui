@@ -7,7 +7,7 @@ import {
   isSameXSwapAddress as sameAddress,
   xswapMaxInput,
 } from 'state/xswap/utils'
-import { isSameXSwapV4Pools, xswapV4PoolIds } from 'state/xswap/v4'
+import { isSameXSwapV4Pools, xswapPinnedPoolIds } from 'state/xswap/v4'
 import { decodeFunctionData, erc20Abi, parseAbi } from 'viem'
 
 /** Leave the user time to sign before the quote expires; a quote closer to expiry is refreshed first. */
@@ -302,9 +302,9 @@ function coveredBy(approved: PlanSpenders, next: PlanSpenders): boolean {
 
 /**
  * Throws when `fresh` pays less than `shown` guaranteed, spends another amount or another token, buys another token,
- * pays the output to another address, or fills other V4 pools than the ones quoted (a pair can have several V4 pools, e.g. other fee or
- * hook). A recipient that appears or disappears counts as another address: unset means "the swapper" only on an API
- * without recipients, and the two quotes must agree on who is paid without knowing the swapper.
+ * pays the output to another address, or fills other V4 pools than the ones quoted (a pair can have several V4 pools,
+ * e.g. other fee or hook). A recipient that appears or disappears counts as another address: unset means "the swapper"
+ * only on an API without recipients, and the two quotes must agree on who is paid without knowing the swapper.
  *
  * An exact-output quote is re-quoted for the same output, so its quoted input may move: it must buy the same exact
  * output and may not spend more than the `amountInMax` the user saw (and the approvals cover).
@@ -364,7 +364,7 @@ function isXSwapQuoteExpiring(quote: XSwapQuote, now: number, marginMs = XSWAP_Q
 export type XSwapExecutionDeps = {
   now: () => number
   sleep: (ms: number) => Promise<void>
-  /** `poolIds`: the quoted V4 pools (`xswapV4PoolIds`), so the refresh fills them; unset for a route without V4. */
+  /** `poolIds`: the V4 pools to pin (`xswapPinnedPoolIds`), so the refresh fills them; unset when none can be. */
   refreshQuote: (quoteId: string, poolIds?: string[]) => Promise<XSwapQuote>
   /** `POST /v1/quote/:quoteId/permit`: the quote's swap built from the signed permit, as a new quote. */
   permitQuote: (quoteId: string, signature: string, poolIds?: string[]) => Promise<XSwapQuote>
@@ -429,13 +429,19 @@ type XSwapExecutionOptions = {
   onRegistering?: () => void
 }
 
-/** Maps the API's `quote_unavailable` (410) to `XSwapQuoteExpiredError`. */
-async function orQuoteExpired<T>(call: () => Promise<T>): Promise<T> {
+/**
+ * Maps the API's answers that end this quote: `quote_unavailable` (410) → `XSwapQuoteExpiredError`; `pool_mismatch` /
+ * `pool_unavailable` (409, the pinned V4 pools cannot be filled) → `XSwapQuoteChangedError`. Both need a new quote.
+ */
+async function mapQuoteGone<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call()
   } catch (error) {
     if (error instanceof XSwapApiError && (error.code === 'quote_unavailable' || error.status === 410)) {
       throw new XSwapQuoteExpiredError()
+    }
+    if (error instanceof XSwapApiError && (error.code === 'pool_mismatch' || error.code === 'pool_unavailable')) {
+      throw new XSwapQuoteChangedError('route')
     }
     throw error
   }
@@ -452,7 +458,7 @@ async function permitQuote(
   deps: Pick<XSwapExecutionDeps, 'permitQuote'>,
 ): Promise<XSwapQuote> {
   try {
-    return await orQuoteExpired(() => deps.permitQuote(quote.quoteId, signature, xswapV4PoolIds(quote.legs)))
+    return await mapQuoteGone(() => deps.permitQuote(quote.quoteId, signature, xswapPinnedPoolIds(quote)))
   } catch (error) {
     if (error instanceof XSwapApiError) {
       if (error.code === 'permit_unavailable') {
@@ -485,7 +491,7 @@ async function ensureFreshXSwapQuote(
   if (!isXSwapQuoteExpiring(quote, deps.now())) {
     return quote
   }
-  return orQuoteExpired(() => deps.refreshQuote(quote.quoteId, xswapV4PoolIds(quote.legs)))
+  return mapQuoteGone(() => deps.refreshQuote(quote.quoteId, xswapPinnedPoolIds(quote)))
 }
 
 /**
@@ -582,7 +588,7 @@ async function waitForApproval(
   })
   const viaApi = (async (): Promise<boolean> => {
     let id = quote.quoteId
-    const poolIds = xswapV4PoolIds(quote.legs)
+    const poolIds = xswapPinnedPoolIds(quote)
     for (;;) {
       await deps.sleep(APPROVAL_POLL_MS)
       if (controller.signal.aborted) {
@@ -592,13 +598,13 @@ async function waitForApproval(
         throw new XSwapApprovalTimeoutError(tx.kind, hash)
       }
       try {
-        const fresh = await orQuoteExpired(() => deps.refreshQuote(id, poolIds))
+        const fresh = await mapQuoteGone(() => deps.refreshQuote(id, poolIds))
         if (isApprovalCovered(fresh, tx)) {
           return true
         }
         id = fresh.quoteId
       } catch (error) {
-        if (error instanceof XSwapQuoteExpiredError) {
+        if (error instanceof XSwapQuoteExpiredError || error instanceof XSwapQuoteChangedError) {
           throw error
         }
         // Transient (network, 429, 5xx): the next poll asks again.
