@@ -96,8 +96,8 @@ function useXSwapExecutionDeps(): XSwapExecutionDeps {
     return {
       now: () => Date.now(),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-      refreshQuote: (quoteId) => refreshXSwapQuote(quoteId),
-      permitQuote: (quoteId, signature) => permitXSwapQuote(quoteId, signature),
+      refreshQuote: (quoteId, poolIds) => refreshXSwapQuote(quoteId, poolIds),
+      permitQuote: (quoteId, signature, poolIds) => permitXSwapQuote(quoteId, signature, poolIds),
       registerOrder: (params) => registerXSwapOrder(params),
       signPermit: async ({ domain, types, primaryType, message }: XSwapPermitTypedData) => {
         await ensureChain(domain.chainId)

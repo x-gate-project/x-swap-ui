@@ -8,6 +8,7 @@ import {
   getXSwapRoutes,
   getXSwapTokens,
   isXSwapApiEnabled,
+  permitXSwapQuote,
   refreshXSwapQuote,
   registerXSwapOrder,
 } from 'state/xswap/client'
@@ -112,6 +113,27 @@ describe('x-swap API client', () => {
     const [url, init] = fetch.mock.calls[0]
     expect(url).toBe(`${BASE}/quote/q%2F1/refresh`)
     expect(init?.method).toBe('POST')
+  })
+
+  it('refreshes a quote without a body when the route has no V4 pools', async () => {
+    fetch.mockResponseOnce(JSON.stringify({ quoteId: 'q2' }))
+    await refreshXSwapQuote('q1', [])
+    expect(fetch.mock.calls[0][1]?.body).toBeUndefined()
+  })
+
+  it('sends the quoted V4 pool ids back on refresh', async () => {
+    fetch.mockResponseOnce(JSON.stringify({ quoteId: 'q2' }))
+    await refreshXSwapQuote('q1', ['0xpool1', '0xpool2'])
+    expect(JSON.parse(fetch.mock.calls[0][1]?.body as string)).toEqual({ poolIds: ['0xpool1', '0xpool2'] })
+  })
+
+  it('sends the quoted V4 pool ids back with the permit signature', async () => {
+    fetch.mockResponseOnce(JSON.stringify({ quoteId: 'q2' }))
+    await permitXSwapQuote('q1', '0xsig', ['0xpool1'])
+    expect(JSON.parse(fetch.mock.calls[0][1]?.body as string)).toEqual({ signature: '0xsig', poolIds: ['0xpool1'] })
+    fetch.mockResponseOnce(JSON.stringify({ quoteId: 'q3' }))
+    await permitXSwapQuote('q1', '0xsig')
+    expect(JSON.parse(fetch.mock.calls[1][1]?.body as string)).toEqual({ signature: '0xsig' })
   })
 
   it('reports an expired quote as quote_unavailable', async () => {

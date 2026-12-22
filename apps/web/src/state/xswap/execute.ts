@@ -1,7 +1,8 @@
 import { permit2Address } from '@uniswap/permit2-sdk'
 import { XSwapApiError } from 'state/xswap/client'
 import { XSwapOrder, XSwapPermitTypedData, XSwapQuote, XSwapTx, XSwapTxKind } from 'state/xswap/types'
-import { isSameXSwapAddress as sameAddress } from 'state/xswap/utils'
+import { isXSwapNativeAddress, isSameXSwapAddress as sameAddress } from 'state/xswap/utils'
+import { isSameXSwapV4Pools, xswapPinnedPoolIds } from 'state/xswap/v4'
 import { decodeFunctionData, erc20Abi, parseAbi } from 'viem'
 
 /** Leave the user time to sign before the quote expires; a quote closer to expiry is refreshed first. */
@@ -165,7 +166,8 @@ function checkPermit(quote: XSwapQuote, permit: XSwapPermitTypedData, deposit: X
  *   same-chain swap;
  * - every `approve` / `approve-reset` approves the input token, to the deposit target or to Permit2, where a
  *   `permit2-approve` (or a signed `permit`) then gives the deposit target its allowance on the same Permit2;
- * - a `permit`, if offered, is for exactly the input amount, to the deposit target.
+ * - a `permit`, if offered, is for exactly the input amount, to the deposit target;
+ * - a native input has no approval and no permit, only the deposit.
  */
 export function planXSwapTxs(quote: XSwapQuote): XSwapTx[] {
   if (!quote.executable || quote.txs.length === 0) {
@@ -174,6 +176,10 @@ export function planXSwapTxs(quote: XSwapQuote): XSwapTx[] {
   const chainId = quote.tokenIn.chainId
   if (quote.txs.some((tx) => tx.chainId !== chainId)) {
     throw new XSwapPlanError('tx on another chain than the input')
+  }
+  // The native token goes as the deposit's `value`: nothing to approve, nothing to sign (V4 pools hold it as is).
+  if (isXSwapNativeAddress(quote.tokenIn.address) && (quote.permit || quote.txs.some((tx) => tx.kind !== 'deposit'))) {
+    throw new XSwapPlanError('native input with an approval or a permit')
   }
   const txs = quote.txs
     .map((tx, index) => ({ tx, index }))
@@ -259,15 +265,19 @@ function coveredBy(approved: PlanSpenders, next: PlanSpenders): boolean {
 }
 
 /**
- * Throws when `fresh` pays less than `shown` guaranteed, spends another amount of another token, or pays the output to
- * another address. A recipient that appears or disappears counts as another address: unset means "the swapper" only on
- * an API without recipients, and the two quotes must agree on who is paid without knowing the swapper.
+ * Throws when `fresh` pays less than `shown` guaranteed, spends another amount or another token, buys another token,
+ * pays the output to another address, or fills other V4 pools than the ones quoted (a pair can have several V4 pools,
+ * e.g. other fee or hook). A recipient that appears or disappears counts as another address: unset means "the swapper"
+ * only on an API without recipients, and the two quotes must agree on who is paid without knowing the swapper.
  */
 function assertRefreshAgreed(shown: XSwapQuote, fresh: XSwapQuote): void {
   if (
     fresh.inputAmount !== shown.inputAmount ||
+    !isSameXSwapV4Pools(shown.legs, fresh.legs) ||
     fresh.tokenIn.chainId !== shown.tokenIn.chainId ||
     !sameAddress(fresh.tokenIn.address, shown.tokenIn.address) ||
+    fresh.tokenOut.chainId !== shown.tokenOut.chainId ||
+    !sameAddress(fresh.tokenOut.address, shown.tokenOut.address) ||
     ((shown.recipient !== undefined || fresh.recipient !== undefined) && !sameAddress(fresh.recipient, shown.recipient))
   ) {
     throw new XSwapQuoteChangedError('route')
@@ -308,9 +318,10 @@ function isXSwapQuoteExpiring(quote: XSwapQuote, now: number, marginMs = XSWAP_Q
 export type XSwapExecutionDeps = {
   now: () => number
   sleep: (ms: number) => Promise<void>
-  refreshQuote: (quoteId: string) => Promise<XSwapQuote>
+  /** `poolIds`: the V4 pools to pin (`xswapPinnedPoolIds`), so the refresh fills them; unset when none can be. */
+  refreshQuote: (quoteId: string, poolIds?: string[]) => Promise<XSwapQuote>
   /** `POST /v1/quote/:quoteId/permit`: the quote's swap built from the signed permit, as a new quote. */
-  permitQuote: (quoteId: string, signature: string) => Promise<XSwapQuote>
+  permitQuote: (quoteId: string, signature: string, poolIds?: string[]) => Promise<XSwapQuote>
   /** Switches the wallet to the permit's chain if needed, signs the typed data and returns the signature. */
   signPermit: (permit: XSwapPermitTypedData) => Promise<string>
   /** Switches the wallet to `tx.chainId` if needed, sends the tx and returns its hash. */
@@ -372,13 +383,19 @@ type XSwapExecutionOptions = {
   onRegistering?: () => void
 }
 
-/** Maps the API's `quote_unavailable` (410) to `XSwapQuoteExpiredError`. */
-async function orQuoteExpired<T>(call: () => Promise<T>): Promise<T> {
+/**
+ * Maps the API's answers that end this quote: `quote_unavailable` (410) → `XSwapQuoteExpiredError`; `pool_mismatch` /
+ * `pool_unavailable` (409, the pinned V4 pools cannot be filled) → `XSwapQuoteChangedError`. Both need a new quote.
+ */
+async function mapQuoteGone<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call()
   } catch (error) {
     if (error instanceof XSwapApiError && (error.code === 'quote_unavailable' || error.status === 410)) {
       throw new XSwapQuoteExpiredError()
+    }
+    if (error instanceof XSwapApiError && (error.code === 'pool_mismatch' || error.code === 'pool_unavailable')) {
+      throw new XSwapQuoteChangedError('route')
     }
     throw error
   }
@@ -390,12 +407,12 @@ async function orQuoteExpired<T>(call: () => Promise<T>): Promise<T> {
  * `validator_failed` / `simulation_failed` → `XSwapPermitRejectedError`.
  */
 async function permitQuote(
-  quoteId: string,
+  quote: XSwapQuote,
   signature: string,
   deps: Pick<XSwapExecutionDeps, 'permitQuote'>,
 ): Promise<XSwapQuote> {
   try {
-    return await orQuoteExpired(() => deps.permitQuote(quoteId, signature))
+    return await mapQuoteGone(() => deps.permitQuote(quote.quoteId, signature, xswapPinnedPoolIds(quote)))
   } catch (error) {
     if (error instanceof XSwapApiError) {
       if (error.code === 'permit_unavailable') {
@@ -428,7 +445,7 @@ async function ensureFreshXSwapQuote(
   if (!isXSwapQuoteExpiring(quote, deps.now())) {
     return quote
   }
-  return orQuoteExpired(() => deps.refreshQuote(quote.quoteId))
+  return mapQuoteGone(() => deps.refreshQuote(quote.quoteId, xswapPinnedPoolIds(quote)))
 }
 
 /**
@@ -506,7 +523,7 @@ function isApprovalCovered(fresh: XSwapQuote, tx: XSwapTx): boolean {
 async function waitForApproval(
   tx: XSwapTx,
   hash: string,
-  quoteId: string,
+  quote: XSwapQuote,
   deps: Pick<XSwapExecutionDeps, 'waitForTx' | 'refreshQuote' | 'sleep' | 'now'>,
 ): Promise<boolean> {
   const controller = new AbortController()
@@ -524,7 +541,8 @@ async function waitForApproval(
     )
   })
   const viaApi = (async (): Promise<boolean> => {
-    let id = quoteId
+    let id = quote.quoteId
+    const poolIds = xswapPinnedPoolIds(quote)
     for (;;) {
       await deps.sleep(APPROVAL_POLL_MS)
       if (controller.signal.aborted) {
@@ -534,13 +552,13 @@ async function waitForApproval(
         throw new XSwapApprovalTimeoutError(tx.kind, hash)
       }
       try {
-        const fresh = await orQuoteExpired(() => deps.refreshQuote(id))
+        const fresh = await mapQuoteGone(() => deps.refreshQuote(id, poolIds))
         if (isApprovalCovered(fresh, tx)) {
           return true
         }
         id = fresh.quoteId
       } catch (error) {
-        if (error instanceof XSwapQuoteExpiredError) {
+        if (error instanceof XSwapQuoteExpiredError || error instanceof XSwapQuoteChangedError) {
           throw error
         }
         // Transient (network, 429, 5xx): the next poll asks again.
@@ -628,7 +646,7 @@ export async function executeXSwapQuote(
       if (permit) {
         assertPermitUsable(permit, deps.now())
         const signature = await deps.signPermit(permit)
-        const signedQuote = await permitQuote(quote.quoteId, signature, deps)
+        const signedQuote = await permitQuote(quote, signature, deps)
         const signedTxs = assertCovered(signedQuote)
         if (signedTxs.length !== 1 || signedQuote.permit) {
           throw new XSwapPlanError('signed quote is not the deposit alone')
@@ -679,7 +697,7 @@ export async function executeXSwapQuote(
     }
 
     // The next tx relies on this approval.
-    const ok = await waitForApproval(tx, hash, quote.quoteId, deps)
+    const ok = await waitForApproval(tx, hash, quote, deps)
     if (!ok) {
       callbacks.onStep?.(index, { status: 'error' })
       throw new XSwapTxRevertedError(tx.kind, hash)

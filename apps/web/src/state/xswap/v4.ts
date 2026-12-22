@@ -1,4 +1,4 @@
-import { XSwapLeg, XSwapSwapLeg } from 'state/xswap/types'
+import { XSwapLeg, XSwapQuote, XSwapSwapLeg } from 'state/xswap/types'
 import { zeroAddress } from 'viem'
 
 /** Pool key `fee` that marks a V4 dynamic-fee pool; the hook sets the current fee (`lpFee`). */
@@ -35,7 +35,7 @@ export function isXSwapV4Leg(leg: XSwapLeg): leg is XSwapSwapLeg & { venue: 'uni
   return leg.type === 'swap' && leg.venue === 'uniswap-v4'
 }
 
-/** Case-insensitive: the API may send addresses checksummed or not. */
+/** Case-insensitive: the API may send addresses checksummed or not. Pool ids compare the same way. */
 function sameAddress(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase()
 }
@@ -114,4 +114,37 @@ export function xswapV4Fee(leg: XSwapSwapLeg): XSwapV4Fee | undefined {
 /** Whether the route has a dynamic-fee V4 pool, whose fee can move between the quote and the swap. */
 export function xswapHasDynamicFee(legs: XSwapLeg[] | undefined): boolean {
   return Boolean(legs?.some((leg) => isXSwapV4Leg(leg) && xswapV4Fee(leg)?.dynamic))
+}
+
+/** The `poolId` of each V4 leg in route order (`keccak256(abi.encode(PoolKey))`); undefined when there is none. */
+export function xswapV4PoolIds(legs: XSwapLeg[] | undefined): string[] | undefined {
+  const poolIds = (legs ?? []).flatMap((leg) => (isXSwapV4Leg(leg) && leg.poolId ? [leg.poolId] : []))
+  return poolIds.length ? poolIds : undefined
+}
+
+/**
+ * The pools to send back on refresh and permit, so the swap fills the ones the user was shown. Only the API's own
+ * `xswap` routes can be pinned: it answers `pool_mismatch` to a refresh of any other route with `poolIds`, even one that
+ * names a V4 pool (e.g. from the Trading API). Those rely on `isSameXSwapV4Pools` alone.
+ */
+export function xswapPinnedPoolIds(quote: Pick<XSwapQuote, 'provider' | 'legs'>): string[] | undefined {
+  return quote.provider === 'xswap' ? xswapV4PoolIds(quote.legs) : undefined
+}
+
+/** Every V4 pool a route fills, in order: the V4 pools of each swap leg's `pools[]` (any venue), else its `poolId`. */
+function allV4PoolIds(legs: XSwapLeg[] | undefined): string[] {
+  return (legs ?? []).flatMap((leg) => {
+    if (leg.type !== 'swap') {
+      return []
+    }
+    const nested = (leg.pools ?? []).flatMap((pool) => (pool.protocol === 'v4' && pool.poolId ? [pool.poolId] : []))
+    return nested.length ? nested : xswapV4PoolIds([leg]) ?? []
+  })
+}
+
+/** Whether two routes fill the same V4 pools, in the same order, including pools nested in a mixed `uniswap` leg. */
+export function isSameXSwapV4Pools(a: XSwapLeg[] | undefined, b: XSwapLeg[] | undefined): boolean {
+  const left = allV4PoolIds(a)
+  const right = allV4PoolIds(b)
+  return left.length === right.length && left.every((id, i) => sameAddress(id, right[i]))
 }

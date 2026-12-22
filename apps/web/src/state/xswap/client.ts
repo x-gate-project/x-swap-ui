@@ -94,9 +94,17 @@ export function getXSwapQuote(params: XSwapQuoteRequest, signal?: AbortSignal): 
 /**
  * A fresh quote for the same route, with a new `quoteId` and `expiresAt`. An expired quote the API no longer holds is
  * `quote_unavailable` (410): quote again from scratch.
+ *
+ * `poolIds`: the pools to pin (`xswapPinnedPoolIds`), so the refresh fills the pools the user was shown.
+ * `pool_mismatch` (409): they are not the quote's V4 pools; `pool_unavailable` (409): that route no longer quotes. An API
+ * without V4 routing ignores the field.
  */
-export function refreshXSwapQuote(quoteId: string, signal?: AbortSignal): Promise<XSwapQuote> {
-  return request<XSwapQuote>(`/quote/${encodeURIComponent(quoteId)}/refresh`, { method: 'POST', signal })
+export function refreshXSwapQuote(quoteId: string, poolIds?: string[], signal?: AbortSignal): Promise<XSwapQuote> {
+  return request<XSwapQuote>(`/quote/${encodeURIComponent(quoteId)}/refresh`, {
+    method: 'POST',
+    ...(poolIds?.length ? { body: JSON.stringify({ poolIds }) } : {}),
+    signal,
+  })
 }
 
 /**
@@ -105,10 +113,11 @@ export function refreshXSwapQuote(quoteId: string, signal?: AbortSignal): Promis
  * `permit_unavailable` (409): the quote takes no permit; `validator_failed` / `simulation_failed` (422): the signed swap
  * does not pass the API's checks.
  */
-export function permitXSwapQuote(quoteId: string, signature: string): Promise<XSwapQuote> {
+export function permitXSwapQuote(quoteId: string, signature: string, poolIds?: string[]): Promise<XSwapQuote> {
   return request<XSwapQuote>(`/quote/${encodeURIComponent(quoteId)}/permit`, {
     method: 'POST',
-    body: JSON.stringify({ signature }),
+    // `poolIds`: as for `refreshXSwapQuote`.
+    body: JSON.stringify({ signature, ...(poolIds?.length ? { poolIds } : {}) }),
   })
 }
 

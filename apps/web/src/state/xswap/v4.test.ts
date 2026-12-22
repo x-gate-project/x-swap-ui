@@ -9,10 +9,14 @@ import { XSwapSwapLeg } from 'state/xswap/types'
 import {
   JOC_SANDBOX_CHAIN_ID,
   formatXSwapFeePips,
+  isSameXSwapV4Pools,
+  isXSwapV4Leg,
   xswapHasDynamicFee,
   xswapHasUnlistedHook,
+  xswapPinnedPoolIds,
   xswapV4Fee,
   xswapV4HookInfo,
+  xswapV4PoolIds,
 } from 'state/xswap/v4'
 
 const V3_LEG: XSwapSwapLeg = {
@@ -144,5 +148,57 @@ describe('xswapV4Fee', () => {
   it('tells a route with a dynamic-fee pool', () => {
     expect(xswapHasDynamicFee([MOCK_V4_HOOKLESS_LEG, MOCK_V4_DYNAMIC_LEG])).toBe(true)
     expect(xswapHasDynamicFee([MOCK_V4_HOOKLESS_LEG])).toBe(false)
+  })
+})
+
+describe('xswapV4PoolIds', () => {
+  it('lists the V4 pools in route order and skips other legs', () => {
+    expect(xswapV4PoolIds([MOCK_V4_DYNAMIC_LEG, V3_LEG, MOCK_V4_HOOKLESS_LEG])).toEqual([
+      MOCK_V4_DYNAMIC_LEG.poolId,
+      MOCK_V4_HOOKLESS_LEG.poolId,
+    ])
+  })
+
+  it('is undefined without a V4 pool id', () => {
+    expect(xswapV4PoolIds([V3_LEG])).toBeUndefined()
+    expect(xswapV4PoolIds(undefined)).toBeUndefined()
+  })
+
+  it('compares the pools of two routes', () => {
+    expect(isSameXSwapV4Pools([MOCK_V4_HOOKLESS_LEG], [{ ...MOCK_V4_HOOKLESS_LEG, amountIn: '2' }])).toBe(true)
+    expect(isSameXSwapV4Pools([MOCK_V4_HOOKLESS_LEG], [MOCK_V4_UNLISTED_HOOK_LEG])).toBe(false)
+    expect(isSameXSwapV4Pools([MOCK_V4_HOOKLESS_LEG], undefined)).toBe(false)
+    expect(isSameXSwapV4Pools([V3_LEG], undefined)).toBe(true)
+  })
+
+  it('compares V4 pools nested in a mixed leg, and ignores its other pools', () => {
+    const mixed = (v4PoolId: string, v3PoolId = '0xv3'): XSwapSwapLeg => ({
+      ...V3_LEG,
+      venue: 'uniswap',
+      pools: [
+        { protocol: 'v3', poolId: v3PoolId },
+        { protocol: 'v4', poolId: v4PoolId },
+      ],
+    })
+    expect(isSameXSwapV4Pools([mixed('0xaa')], [mixed('0xAA', '0xother')])).toBe(true)
+    expect(isSameXSwapV4Pools([mixed('0xaa')], [mixed('0xbb')])).toBe(false)
+    expect(isSameXSwapV4Pools([mixed('0xaa')], [V3_LEG])).toBe(false)
+  })
+
+  it('counts a pool named by both the leg and its pools[] once', () => {
+    const { poolId } = MOCK_V4_HOOKLESS_LEG
+    const both: XSwapSwapLeg = { ...MOCK_V4_HOOKLESS_LEG, pools: [{ protocol: 'v4', poolId }] }
+    expect(isSameXSwapV4Pools([MOCK_V4_HOOKLESS_LEG], [both])).toBe(true)
+  })
+
+  it('pins only the routes of the xswap source', () => {
+    const legs = [MOCK_V4_HOOKLESS_LEG]
+    expect(xswapPinnedPoolIds({ provider: 'xswap', legs })).toEqual([MOCK_V4_HOOKLESS_LEG.poolId])
+    expect(xswapPinnedPoolIds({ provider: 'uniswap', legs })).toBeUndefined()
+  })
+
+  it('tells V4 legs apart', () => {
+    expect(isXSwapV4Leg(MOCK_V4_HOOKLESS_LEG)).toBe(true)
+    expect(isXSwapV4Leg(V3_LEG)).toBe(false)
   })
 })
