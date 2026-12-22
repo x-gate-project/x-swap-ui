@@ -115,6 +115,7 @@ export const ElementName = {
   ChainZkSync: 'chain-zksync',
   ChainJocTestnet: 'chain-joc-testnet',
   ChainJocMainnet: 'chain-joc-mainnet',
+  ChainJocSandbox: 'chain-joc-sandbox',
   ChooseInputToken: 'choose-input-token',
   ChooseOutputToken: 'choose-output-token',
   Confirm: 'confirm',

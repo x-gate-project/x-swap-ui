@@ -122,6 +122,7 @@ export function getChainUI(chainId: InterfaceChainId, darkMode: boolean): ChainU
             textColor: '#3667F6',
           }
     case UniverseChainId.JocTestnet:
+    case UniverseChainId.JocSandbox:
       return darkMode
         ? {
             symbol: JOC_TESTNET_LOGO,

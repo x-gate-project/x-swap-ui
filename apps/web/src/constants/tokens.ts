@@ -403,6 +403,13 @@ export const WRAPPED_NATIVE_CURRENCY: { [chainId: number]: Token | undefined } =
     'WETH',
     'Wrapped Ether',
   ),
+  [UniverseChainId.JocSandbox]: new Token(
+    UniverseChainId.JocSandbox,
+    '0x2d29009657e6e83581aA23d6d4D8D37Fa4c053CD',
+    18,
+    'WJOCT',
+    'Wrapped JOCT',
+  ),
   [UniverseChainId.Sepolia]: new Token(
     UniverseChainId.Sepolia,
     '0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14',
@@ -572,13 +579,18 @@ export function isJoc(chainId: number): chainId is UniverseChainId.JocTestnet | 
   return chainId === UniverseChainId.JocTestnet || chainId === UniverseChainId.JocMainnet
 }
 
+/** Chains whose native currency is JOC. The JOC sandbox shares the native currency but not the JOC token lists. */
+function hasJocNativeCurrency(chainId: number): boolean {
+  return isJoc(chainId) || chainId === UniverseChainId.JocSandbox
+}
+
 class JocNativeCurrency extends NativeCurrency {
   equals(other: Currency): boolean {
     return other.isNative && other.chainId === this.chainId
   }
 
   get wrapped(): Token {
-    if (!isJoc(this.chainId)) {
+    if (!hasJocNativeCurrency(this.chainId)) {
       throw new Error('Not joc')
     }
     const wrapped = WRAPPED_NATIVE_CURRENCY[this.chainId]
@@ -587,7 +599,7 @@ class JocNativeCurrency extends NativeCurrency {
   }
 
   public constructor(chainId: number) {
-    if (!isJoc(chainId)) {
+    if (!hasJocNativeCurrency(chainId)) {
       throw new Error('Not joc')
     }
     super(chainId, 18, 'JOC', 'JOC Coin')
@@ -632,7 +644,7 @@ export function nativeOnChain(chainId: number): NativeCurrency | Token {
     nativeCurrency = new BscNativeCurrency(chainId)
   } else if (isAvalanche(chainId)) {
     nativeCurrency = new AvaxNativeCurrency(chainId)
-  } else if (isJoc(chainId)) {
+  } else if (hasJocNativeCurrency(chainId)) {
     nativeCurrency = new JocNativeCurrency(chainId)
   } else {
     nativeCurrency = ExtendedEther.onChain(chainId)

@@ -29,7 +29,15 @@ export enum UniverseChainId {
   Zksync = UniswapSDKChainId.ZKSYNC,
   JocTestnet = UniswapSDKChainId.JOC_TESTNET,
   JocMainnet = UniswapSDKChainId.JOC_MAINNET,
+  // JOC sandbox (Uniswap V4 test network). Not part of the patched sdk-core ChainId enum, so the id is spelled out.
+  JocSandbox = 1337,
 }
+
+/**
+ * The JOC sandbox is a development network. It is listed only when `REACT_APP_ENABLE_JOC_SANDBOX=true` is set at build
+ * time, which no tracked production env file does.
+ */
+export const JOC_SANDBOX_ENABLED = process.env.REACT_APP_ENABLE_JOC_SANDBOX === 'true'
 
 export type WalletChainId =
   | UniverseChainId.Mainnet
@@ -90,6 +98,7 @@ export const WEB_SUPPORTED_CHAIN_IDS: InterfaceChainId[] = [
   // UniverseChainId.Zksync,
   UniverseChainId.JocTestnet,
   UniverseChainId.JocMainnet,
+  ...(JOC_SANDBOX_ENABLED ? [UniverseChainId.JocSandbox] : []),
 ]
 
 export enum RPCType {

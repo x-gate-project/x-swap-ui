@@ -49,6 +49,7 @@ import {
   USDTX_JOC_MAINNET,
   USDTX_JOC_TESTNET,
   USDT_BSC,
+  XTA_JOC_SANDBOX,
 } from 'uniswap/src/constants/tokens'
 import { Chain as BackendChainId } from 'uniswap/src/data/graphql/uniswap-data-api/__generated__/types-and-hooks'
 import { ElementName } from 'uniswap/src/features/telemetry/constants'
@@ -115,6 +116,7 @@ export const L2_CHAIN_IDS = [
   UniverseChainId.Zksync,
   UniverseChainId.JocTestnet,
   UniverseChainId.JocMainnet,
+  UniverseChainId.JocSandbox,
 ] as const
 
 export type L2ChainId = (typeof L2_CHAIN_IDS)[number]
@@ -1304,6 +1306,66 @@ export const UNIVERSE_CHAIN_INFO: ChainInfo = {
       symbol: 'WJOC',
       decimals: 18,
       address: '0x03527b82f384184097295fc60be0B59B8FE06E00',
+    },
+  } as const satisfies UniverseChainInfo,
+  // JOC sandbox: development network with Uniswap V4 (x-gate-project/x-swap-ui#112). Listed in WEB_SUPPORTED_CHAIN_IDS
+  // only with REACT_APP_ENABLE_JOC_SANDBOX=true. Values from x-gate-project/uniswap-v4-playground deployments/1337.json.
+  [UniverseChainId.JocSandbox]: {
+    id: UniverseChainId.JocSandbox,
+    name: 'JOC sandbox',
+    testnet: true,
+    // The patched sdk-core ChainId enum has no JOC sandbox member.
+    sdkId: UniverseChainId.JocSandbox as number as UniswapSDKChainId,
+    assetRepoNetworkName: undefined,
+    backendChain: {
+      chain: BackendChainId.UnknownChain as InterfaceGqlChain,
+      backendSupported: false,
+      isSecondaryChain: false,
+      nativeTokenBackendAddress: undefined,
+    },
+    blockPerMainnetEpochForChainId: 12,
+    blockWaitMsBeforeWarning: 600000,
+    bridge: '',
+    chainPriority: 0,
+    docs: '',
+    elementName: ElementName.ChainJocSandbox,
+    // The sandbox has no block explorer; an empty URL makes the x-swap UI show hashes and addresses as plain text.
+    explorer: {
+      name: 'No explorer',
+      url: '',
+    },
+    helpCenterUrl: undefined,
+    infoLink: '',
+    infuraPrefix: undefined,
+    interfaceName: 'joc_sandbox',
+    label: 'JOC Sandbox',
+    logo: JOC_TESTNET_LOGO,
+    nativeCurrency: {
+      name: 'JOC',
+      symbol: 'JOC',
+      decimals: 18,
+      address: DEFAULT_NATIVE_ADDRESS,
+    },
+    networkLayer: NetworkLayer.L1,
+    pendingTransactionsRetryOptions: undefined,
+    rpcUrls: {
+      [RPCType.Public]: { http: ['https://rpc-1.sandbox1.japanopenchain.org:8545/'] },
+      default: { http: ['https://rpc-1.sandbox1.japanopenchain.org:8545/'] },
+      appOnly: { http: ['https://rpc-1.sandbox1.japanopenchain.org:8545/'] },
+    },
+    urlParam: 'joc_sandbox',
+    statusPage: undefined,
+    // No stablecoin on the sandbox: price amounts use the XTA test token, and no token counts as a stablecoin.
+    spotPriceStablecoinAmount: CurrencyAmount.fromRawAmount(XTA_JOC_SANDBOX, '10000000000000000000000'),
+    stablecoins: [],
+    // Swaps on this chain go through the x-swap API; the client-side router has no pools configured for it.
+    supportsClientSideRouting: false,
+    supportsGasEstimates: false,
+    wrappedNativeCurrency: {
+      name: 'Wrapped JOCT',
+      symbol: 'WJOCT',
+      decimals: 18,
+      address: '0x2d29009657e6e83581aA23d6d4D8D37Fa4c053CD',
     },
   } as const satisfies UniverseChainInfo,
 }
