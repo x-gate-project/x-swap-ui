@@ -330,17 +330,18 @@ export function xswapQuoteRecipient(recipient?: string, swapper?: string): strin
   return recipient && !isSameXSwapAddress(recipient, swapper) ? recipient : undefined
 }
 
-const LAYERZERO_SCAN_URL = 'https://layerzeroscan.com'
-const LAYERZERO_SCAN_TESTNET_URL = 'https://testnet.layerzeroscan.com'
+const XGATE_SCAN_URL = 'https://scan.x-gate.org'
+const XGATE_SCAN_TESTNET_URL = 'https://scan.testnet.x-gate.org'
 
 /**
- * LayerZero Scan link of an XGate or Stargate order's message (`lzGuid`). A message never crosses between mainnet and
- * testnet, so the order is on the testnet site when either of its chains is a testnet, else on the mainnet site.
+ * X-Gate Scan link of an XGate or Stargate order's LayerZero message (`lzGuid`). LayerZero Scan does not index JOC
+ * (81, 10081), X-Gate Scan does. A message never crosses between mainnet and testnet, so the order is on the testnet
+ * site when either of its chains is a testnet, else on the mainnet site.
  */
-export function layerZeroScanUrl(guid: string, srcChainId: number, dstChainId?: number): string {
+export function xgateScanUrl(guid: string, srcChainId: number, dstChainId?: number): string {
   const testnetChainIds: number[] = TESTNET_CHAIN_IDS
   const isTestnet = [srcChainId, dstChainId].some((id) => id !== undefined && testnetChainIds.includes(id))
-  return `${isTestnet ? LAYERZERO_SCAN_TESTNET_URL : LAYERZERO_SCAN_URL}/tx/${guid}`
+  return `${isTestnet ? XGATE_SCAN_TESTNET_URL : XGATE_SCAN_URL}/tx/${guid}`
 }
 
 /** `0x1234…abcd`. */
