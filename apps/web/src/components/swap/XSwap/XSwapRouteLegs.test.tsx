@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import {
+  XSwapNativeRefundNote,
   XSwapRouteLegs,
   XSwapUnlistedHookWarning,
   isXSwapSameChainBridge,
@@ -541,5 +542,38 @@ describe('Uniswap v4 legs', () => {
     renderLegs([MOCK_V4_HOOKLESS_LEG, MOCK_V4_UNLISTED_HOOK_LEG])
     expect(screen.getByTestId('xswap-route-leg-hook-unlisted')).toHaveTextContent('Not allowlisted')
     expect(screen.getByTestId('xswap-unlisted-hook-warning')).toHaveTextContent('not on the allowlist')
+  })
+})
+
+describe('XSwapNativeRefundNote', () => {
+  const NATIVE = { chainId: 1337, address: XSWAP_NATIVE_ADDRESS }
+  const renderNote = (quote: Parameters<typeof XSwapNativeRefundNote>[0]['quote']) =>
+    render(
+      <ThemeProvider theme={getTheme(false)}>
+        <XSwapNativeRefundNote quote={quote} nativeSymbol="JOC" />
+      </ThemeProvider>,
+    )
+
+  it('says a native exact-output swap sends up to amountInMax and refunds the rest', () => {
+    renderNote({
+      type: 'EXACT_OUTPUT',
+      inputAmount: '5243929264010013',
+      amountInMax: '5348807849290214',
+      tokenIn: NATIVE,
+    })
+    const note = screen.getByTestId('xswap-native-refund-note')
+    expect(note).toHaveTextContent('Your wallet sends up to 0.005348 JOC')
+    expect(note).toHaveTextContent('refunds the rest in the same transaction')
+  })
+
+  it('renders nothing for an exact-input native swap or an ERC-20 exact-output swap', () => {
+    renderNote({ inputAmount: '100', tokenIn: NATIVE })
+    renderNote({
+      type: 'EXACT_OUTPUT',
+      inputAmount: '100',
+      amountInMax: '101',
+      tokenIn: { chainId: 1337, address: MOCK_XTA },
+    })
+    expect(screen.queryByTestId('xswap-native-refund-note')).toBeNull()
   })
 })

@@ -13,7 +13,7 @@ import {
 import { t } from 'i18n'
 import { XSwapTokenLookup } from 'state/xswap/hooks'
 import { XSwapLeg, XSwapQuote, XSwapSwapLeg } from 'state/xswap/types'
-import { formatXSwapUnits } from 'state/xswap/utils'
+import { formatXSwapUnits, xswapNativeRefundableInput } from 'state/xswap/utils'
 import { formatXSwapFeePips, isXSwapV4Leg, xswapHasUnlistedHook, xswapV4Fee, xswapV4HookInfo } from 'state/xswap/v4'
 import styled from 'styled-components'
 import { ThemedText } from 'theme/components'
@@ -140,6 +140,28 @@ export function XSwapUnlistedHookWarning({ legs }: { legs?: XSwapLeg[] }) {
     return null
   }
   return <ErrorText data-testid="xswap-unlisted-hook-warning">{t('xswap.route.hookWarning')}</ErrorText>
+}
+
+/**
+ * Note for an exact-output swap of the native token (x-swap-ui#133): the wallet sends `amountInMax` as `value`, and the
+ * router refunds what the swap does not spend in the same tx. Shown above the swap button. Renders nothing otherwise.
+ */
+export function XSwapNativeRefundNote({
+  quote,
+  nativeSymbol,
+}: {
+  quote: Pick<XSwapQuote, 'type' | 'inputAmount' | 'amountInMax' | 'tokenIn'>
+  nativeSymbol: string
+}) {
+  const value = xswapNativeRefundableInput(quote)
+  if (value === undefined) {
+    return null
+  }
+  return (
+    <Muted data-testid="xswap-native-refund-note">
+      {t('xswap.execute.nativeRefund', { amount: formatXSwapUnits(value, 18), symbol: nativeSymbol })}
+    </Muted>
+  )
 }
 
 /** Fee, tick spacing and hook of a V4 leg. A hookless pool shows no hook. */

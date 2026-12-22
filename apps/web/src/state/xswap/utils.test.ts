@@ -26,6 +26,7 @@ import {
   xswapExplorerAddressUrl,
   xswapExplorerTxUrl,
   xswapMaxInput,
+  xswapNativeRefundableInput,
   xswapNativeValue,
   xswapQuoteRecipient,
   xswapTokenToCurrency,
@@ -245,6 +246,24 @@ describe('xswapMaxInput', () => {
     expect(xswapMaxInput({ type: 'EXACT_OUTPUT', inputAmount: '100', amountInMax: '101' })).toBe('101')
     expect(xswapMaxInput({ type: 'EXACT_OUTPUT', inputAmount: '100' })).toBeUndefined()
     expect(isXSwapExactOutput({ type: 'EXACT_OUTPUT' })).toBe(true)
+  })
+})
+
+describe('xswapNativeRefundableInput', () => {
+  const NATIVE = { chainId: 1337, address: '0x0000000000000000000000000000000000000000' }
+  const XTA = { chainId: 1337, address: '0x45DE45AEdb3363D0089E0444331Cf9928030575A' }
+
+  it('is amountInMax of a native exact-output quote, the value the router refunds from', () => {
+    expect(
+      xswapNativeRefundableInput({ type: 'EXACT_OUTPUT', inputAmount: '100', amountInMax: '101', tokenIn: NATIVE }),
+    ).toBe('101')
+  })
+
+  it('is undefined for an exact-input quote or an ERC-20 input', () => {
+    expect(xswapNativeRefundableInput({ inputAmount: '100', amountInMax: '101', tokenIn: NATIVE })).toBeUndefined()
+    expect(
+      xswapNativeRefundableInput({ type: 'EXACT_OUTPUT', inputAmount: '100', amountInMax: '101', tokenIn: XTA }),
+    ).toBeUndefined()
   })
 })
 
