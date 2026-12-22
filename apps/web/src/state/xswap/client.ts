@@ -95,8 +95,9 @@ export function getXSwapQuote(params: XSwapQuoteRequest, signal?: AbortSignal): 
  * A fresh quote for the same route, with a new `quoteId` and `expiresAt`. An expired quote the API no longer holds is
  * `quote_unavailable` (410): quote again from scratch.
  *
- * `poolIds`: the quoted route's V4 pools (`xswapV4PoolIds`), so the refresh fills the pools the user was shown. Sent
- * only for a route with V4 legs; the body field is MOCKED until the backend takes it (x-swap-ui#127).
+ * `poolIds`: the pools to pin (`xswapPinnedPoolIds`), so the refresh fills the pools the user was shown.
+ * `pool_mismatch` (409): they are not the quote's V4 pools; `pool_unavailable` (409): that route no longer quotes. An API
+ * without V4 routing ignores the field.
  */
 export function refreshXSwapQuote(quoteId: string, poolIds?: string[], signal?: AbortSignal): Promise<XSwapQuote> {
   return request<XSwapQuote>(`/quote/${encodeURIComponent(quoteId)}/refresh`, {

@@ -842,6 +842,42 @@ describe('Uniswap v4 routes', () => {
     expect(d.sent).toHaveLength(0)
   })
 
+  describe.each(['pool_mismatch', 'pool_unavailable'])('when the API answers %s', (code) => {
+    const refuse = () =>
+      jest.fn(async () => {
+        throw new XSwapApiError(code, 409)
+      })
+
+    it('asks for a new quote on refresh', async () => {
+      const d = deps({ refreshQuote: refuse() })
+      await expect(executeXSwapQuote(v4Quote({ expiresAt: NOW + 5_000 }), d)).rejects.toBeInstanceOf(
+        XSwapQuoteChangedError,
+      )
+      expect(d.sent).toHaveLength(0)
+    })
+
+    it('asks for a new quote on permit', async () => {
+      const d = deps({ permitQuote: refuse() })
+      await expect(executeXSwapQuote(v4Quote(), d)).rejects.toBeInstanceOf(XSwapQuoteChangedError)
+      expect(d.sent.map((t) => t.kind)).toEqual(['approve'])
+    })
+
+    it('stops waiting for an approval instead of polling until the timeout', async () => {
+      const d = deps({ waitForTx: jest.fn(() => new Promise<boolean>(() => undefined)), refreshQuote: refuse() })
+      await expect(executeXSwapQuote(v4Quote(), d)).rejects.toBeInstanceOf(XSwapQuoteChangedError)
+      expect(d.refreshQuote).toHaveBeenCalledTimes(1)
+      expect(d.sent.map((t) => t.kind)).toEqual(['approve'])
+    })
+  })
+
+  it('sends no pool ids for a V4 route of another source, which the API cannot pin', async () => {
+    const other = (overrides: Partial<XSwapQuote>) =>
+      v4Quote({ provider: 'uniswap', txs: [deposit('0xdead', ROUTER)], permit: undefined, ...overrides })
+    const d = deps({ refreshQuote: jest.fn(async () => other({ quoteId: 'q2' })) })
+    await executeXSwapQuote(other({ expiresAt: NOW + 5_000 }), d)
+    expect(d.refreshQuote).toHaveBeenCalledWith('q1', undefined)
+  })
+
   it('sends no pool ids for a route without V4 legs', async () => {
     const refreshed = quote({ quoteId: 'q2', expiresAt: NOW + 30_000 })
     const d = deps({ refreshQuote: jest.fn(async () => refreshed) })
