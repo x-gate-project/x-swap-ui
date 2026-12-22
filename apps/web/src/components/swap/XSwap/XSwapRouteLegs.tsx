@@ -1,5 +1,7 @@
 import {
+  AddressLink,
   Badge,
+  ErrorText,
   Muted,
   formatXSwapTokenAmount,
   formatXSwapTokenSymbol,
@@ -10,8 +12,9 @@ import {
 } from 'components/swap/XSwap/shared'
 import { t } from 'i18n'
 import { XSwapTokenLookup } from 'state/xswap/hooks'
-import { XSwapLeg, XSwapQuote } from 'state/xswap/types'
+import { XSwapLeg, XSwapQuote, XSwapSwapLeg } from 'state/xswap/types'
 import { formatXSwapUnits } from 'state/xswap/utils'
+import { formatXSwapFeePips, isXSwapV4Leg, xswapHasUnlistedHook, xswapV4Fee, xswapV4HookInfo } from 'state/xswap/v4'
 import styled from 'styled-components'
 import { ThemedText } from 'theme/components'
 
@@ -52,13 +55,22 @@ const Title = styled.div`
 `
 
 const VENUE_NAMES: Record<string, string> = {
+  'uniswap-v4': 'Uniswap v4',
   'uniswap-v3': 'Uniswap v3',
   'uniswap-v2': 'Uniswap v2',
   uniswap: 'Uniswap',
 }
 
-function xswapVenueName(venue: string): string {
-  return VENUE_NAMES[venue] ?? venue
+/** Display name of a swap venue; a venue the UI does not know yet reads from its id (`foo-bar` → `Foo Bar`). */
+export function xswapVenueName(venue: string): string {
+  return (
+    VENUE_NAMES[venue] ??
+    venue
+      .split(/[-_\s]+/)
+      .filter(Boolean)
+      .map((word) => word[0].toUpperCase() + word.slice(1))
+      .join(' ')
+  )
 }
 
 /** Bridges whose native fee pays LayerZero: XGate's OFT send and Stargate V2's Taxi send. */
@@ -66,7 +78,9 @@ const LAYERZERO_PROVIDERS = new Set(['xgate', 'stargate'])
 
 /** Label of a bridge's native fee: the LayerZero fee for LayerZero bridges, a plain bridge fee otherwise. */
 export function xswapNativeFeeLabel(provider: string | undefined): string {
-  return provider && LAYERZERO_PROVIDERS.has(provider) ? t('xswap.route.fee.layerZero') : t('xswap.route.fee.bridgeNative')
+  return provider && LAYERZERO_PROVIDERS.has(provider)
+    ? t('xswap.route.fee.layerZero')
+    : t('xswap.route.fee.bridgeNative')
 }
 
 /**
@@ -87,9 +101,70 @@ export function xswapRouteName(route: Pick<XSwapQuote, 'provider' | 'legs'>): st
   return ((route.legs?.length ?? 0) > 1 && xswapLegSummary(route.legs)) || xswapProviderName(route.provider)
 }
 
-/** Whether a route's legs say more than the details rows: any route with a bridge or more than one leg. */
+/**
+ * Whether a route's legs say more than the details rows: any route with a bridge, more than one leg, or a Uniswap v4
+ * leg (its fee, tick spacing and hook are only shown in the legs).
+ */
 export function xswapShowsLegs(legs: XSwapLeg[] | undefined): boolean {
-  return Boolean(legs?.some((leg) => leg.type === 'bridge') || (legs?.length ?? 0) > 1)
+  return Boolean(legs?.some((leg) => leg.type === 'bridge' || isXSwapV4Leg(leg)) || (legs?.length ?? 0) > 1)
+}
+
+/** The fee of a V4 leg as text: `Fee 0.3% · Tick spacing 60`, or the current fee of a dynamic-fee pool. */
+export function xswapV4FeeText(leg: XSwapSwapLeg): string | undefined {
+  const fee = xswapV4Fee(leg)
+  if (!fee) {
+    return undefined
+  }
+  const parts: string[] = []
+  if (fee.dynamic) {
+    parts.push(
+      fee.pips === undefined
+        ? t('xswap.route.leg.dynamicFeeUnknown')
+        : t('xswap.route.leg.dynamicFee', { fee: formatXSwapFeePips(fee.pips) }),
+    )
+  } else if (fee.pips !== undefined) {
+    parts.push(t('xswap.route.leg.fee', { fee: formatXSwapFeePips(fee.pips) }))
+  }
+  if (fee.tickSpacing !== undefined) {
+    parts.push(t('xswap.route.leg.tickSpacing', { tickSpacing: fee.tickSpacing }))
+  }
+  return parts.join(' · ') || undefined
+}
+
+/**
+ * Warning for a route through a V4 pool whose hook is not on the allowlist: a hook runs its own code in the swap, and
+ * the quote can differ from the fill. Shown in the route details and above the swap button. Renders nothing otherwise.
+ */
+export function XSwapUnlistedHookWarning({ legs }: { legs?: XSwapLeg[] }) {
+  if (!xswapHasUnlistedHook(legs)) {
+    return null
+  }
+  return <ErrorText data-testid="xswap-unlisted-hook-warning">{t('xswap.route.hookWarning')}</ErrorText>
+}
+
+/** Fee, tick spacing and hook of a V4 leg. A hookless pool shows no hook. */
+function V4PoolDetail({ leg }: { leg: XSwapSwapLeg }) {
+  const feeText = xswapV4FeeText(leg)
+  const fee = xswapV4Fee(leg)
+  const hook = xswapV4HookInfo(leg)
+  return (
+    <>
+      {feeText && <Muted data-testid="xswap-route-leg-v4-fee">{feeText}</Muted>}
+      {fee?.dynamic && <Muted>{t('xswap.route.leg.dynamicFeeNote')}</Muted>}
+      {hook.status !== 'none' && hook.address && (
+        <Title data-testid={`xswap-route-leg-hook-${hook.status}`}>
+          <Muted>
+            {t('xswap.route.leg.hook')} <AddressLink chainId={leg.chainId} address={hook.address} />
+          </Muted>
+          {hook.status === 'allowlisted' ? (
+            <Badge $tone="success">{hook.name ?? t('xswap.route.leg.hookAllowlisted')}</Badge>
+          ) : (
+            <Badge $tone="critical">{t('xswap.route.leg.hookUnlisted')}</Badge>
+          )}
+        </Title>
+      )}
+    </>
+  )
 }
 
 type XSwapBridgeLeg = Extract<XSwapLeg, { type: 'bridge' }>
@@ -121,9 +196,13 @@ const CONVERSION_TITLES: Record<XSwapConversion, () => string> = {
   convert: () => t('xswap.route.leg.convertTitle'),
 }
 
-/** ` (min X)`, only when the minimum differs from the expected output. */
+/**
+ * ` (min X)`, only when the minimum differs from the expected output. A zero minimum is not enforced (an earlier leg of
+ * an xswap V4 route: only the route's last leg is), so it shows none.
+ */
 function minSuffix(expectedOut: string, minOut: string, formatted: string): string {
-  return BigInt(minOut) === BigInt(expectedOut) ? '' : ` ${t('xswap.route.leg.min', { minOut: formatted })}`
+  const min = BigInt(minOut)
+  return min === 0n || min === BigInt(expectedOut) ? '' : ` ${t('xswap.route.leg.min', { minOut: formatted })}`
 }
 
 /**
@@ -139,7 +218,7 @@ export function XSwapRouteLegs({ legs, lookup: listLookup }: { legs: XSwapLeg[];
   const amount = (chainId: number, address: string, value: string) =>
     formatXSwapTokenAmount(lookup, nativeSymbol, chainId, address, value)
 
-  const swapBody = (leg: Extract<XSwapLeg, { type: 'swap' }>) => (
+  const swapBody = (leg: XSwapSwapLeg) => (
     <Body>
       <Title>
         <Badge>{t('xswap.route.leg.swapTitle')}</Badge>
@@ -156,6 +235,7 @@ export function XSwapRouteLegs({ legs, lookup: listLookup }: { legs: XSwapLeg[];
         })}
         {minSuffix(leg.expectedOut, leg.minOut, amount(leg.chainId, leg.tokenOut, leg.minOut))}
       </Muted>
+      {isXSwapV4Leg(leg) && <V4PoolDetail leg={leg} />}
     </Body>
   )
 

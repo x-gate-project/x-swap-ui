@@ -42,6 +42,8 @@ import { InterfaceChainId } from 'uniswap/src/types/chains'
 // Chains and tokens are API config: refetch often enough that switching a chain or class off shows up without a
 // release or a reload.
 const CATALOG_STALE_TIME_MS = 60_000
+// Keep finite, never `Infinity`: a V4 dynamic-fee pool's `lpFee` can change between quotes, and a cached quote would
+// show a stale fee (x-swap-ui#132). The quote is polled at this interval while it is on screen.
 const QUOTE_STALE_TIME_MS = 15_000
 const QUOTE_DEBOUNCE_MS = 300
 const ORDER_POLL_MS = 3_000

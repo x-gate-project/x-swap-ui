@@ -6,7 +6,13 @@ import { RowBetween, RowFixed } from 'components/Row'
 import { DetailLineItem } from 'components/swap/DetailLineItem'
 import { SlippageTooltipContent } from 'components/swap/SwapLineItem'
 import TradePrice from 'components/swap/TradePrice'
-import { XSwapRouteLegs, xswapNativeFeeLabel, xswapRouteName, xswapShowsLegs } from 'components/swap/XSwap/XSwapRouteLegs'
+import {
+  XSwapRouteLegs,
+  XSwapUnlistedHookWarning,
+  xswapNativeFeeLabel,
+  xswapRouteName,
+  xswapShowsLegs,
+} from 'components/swap/XSwap/XSwapRouteLegs'
 import {
   AddressLink,
   formatXSwapTokenSymbol,
@@ -328,6 +334,7 @@ export function XSwapDetailsDropdown({
               }}
             />
             {showLegs && selected.legs && <XSwapRouteLegs legs={selected.legs} lookup={lookup} />}
+            <XSwapUnlistedHookWarning legs={selected.legs} />
             {routes && routes.length > 1 && (
               <Column gap="xs" data-testid="xswap-routes">
                 <ThemedText.BodySmall color="neutral2">{t('xswap.route.title')}</ThemedText.BodySmall>
