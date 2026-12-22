@@ -68,3 +68,15 @@ export const MOCK_V4_UNLISTED_HOOK_LEG: XSwapSwapLeg = {
   hookStatus: 'unlisted',
   hookName: 'UnknownHook',
 }
+
+/**
+ * Native JOC → exactly 1 XTA (EXACT_OUTPUT, x-swap-api#63) on the dynamic-fee pool: `amountIn` is the quoted input,
+ * `amountInMax` the quoted input plus 0.5% slippage (rounded up), and the exact output is enforced (`minOut`).
+ */
+export const MOCK_V4_EXACT_OUT_LEG: XSwapSwapLeg = {
+  ...MOCK_V4_DYNAMIC_LEG,
+  amountIn: '1003009027081243731',
+  amountInMax: '1008024072216649950',
+  expectedOut: '1000000000000000000',
+  minOut: '1000000000000000000',
+}

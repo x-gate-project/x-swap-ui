@@ -167,4 +167,39 @@ describe('XSwapDetailsDropdown', () => {
     renderDropdown([{ ...quote('q1', 'across', [BRIDGE]), recipient: swapper }], undefined, swapper)
     expect(screen.queryByTestId('xswap-route-recipient')).not.toBeInTheDocument()
   })
+
+  describe('exact output', () => {
+    // Quoted input 10 USDC, at most 10.05 USDC (0.5%), exactly 9.98 out.
+    const exactOut = (quoteId = 'q1', inputAmount = '10000000'): XSwapQuote => ({
+      ...quote(quoteId, 'xswap', [SWAP]),
+      type: 'EXACT_OUTPUT',
+      inputAmount,
+      amountInMax: '10050000',
+      outputAmount: '9980000',
+      minOutputAmount: '9980000',
+      amountOut: '9980000',
+    })
+
+    it('shows the expected input and the maximum sold in place of the minimum output', () => {
+      renderDropdown([exactOut()])
+      expect(screen.getByTestId('xswap-expected-input')).toHaveTextContent('10 USDC')
+      expect(screen.getByTestId('xswap-max-input')).toHaveTextContent('10.05 USDC')
+      expect(screen.getByText('Maximum sold')).toBeInTheDocument()
+      expect(screen.queryByText('Receive at least')).not.toBeInTheDocument()
+      // Slippage is how far amountInMax is above the quoted input.
+      expect(screen.getByText('0.5%')).toBeInTheDocument()
+    })
+
+    it('compares routes by what they spend', () => {
+      renderDropdown([exactOut('q1'), exactOut('q2', '10020000')])
+      const routes = within(screen.getByTestId('xswap-routes')).getAllByRole('button')
+      expect(routes[1]).toHaveTextContent('10.02 USDC')
+    })
+
+    it('keeps the minimum output of an exact-input route', () => {
+      renderDropdown([quote('q1', 'uniswap', [SWAP])])
+      expect(screen.getByText('Receive at least')).toBeInTheDocument()
+      expect(screen.queryByTestId('xswap-max-input')).not.toBeInTheDocument()
+    })
+  })
 })

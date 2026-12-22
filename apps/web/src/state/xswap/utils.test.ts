@@ -14,6 +14,7 @@ import {
   getXSwapOutputChainId,
   isSameXSwapAddress,
   isSameXSwapToken,
+  isXSwapExactOutput,
   layerZeroScanUrl,
   parseXSwapRecipient,
   percentToBps,
@@ -24,6 +25,7 @@ import {
   xswapBridgeNativeFee,
   xswapExplorerAddressUrl,
   xswapExplorerTxUrl,
+  xswapMaxInput,
   xswapNativeValue,
   xswapQuoteRecipient,
   xswapTokenToCurrency,
@@ -191,6 +193,58 @@ describe('buildXSwapQuoteRequest', () => {
         swapper: SWAPPER,
       }),
     ).toBeUndefined()
+  })
+})
+
+describe('buildXSwapQuoteRequest for an exact output', () => {
+  const output = CurrencyAmount.fromRawAmount(USDC_MAINNET, '2500000000')
+  const args = { inputCurrency: ETH, outputCurrency: USDC_MAINNET, swapper: SWAPPER }
+
+  it('asks for EXACT_OUTPUT with the output in base units of the output token', () => {
+    expect(
+      buildXSwapQuoteRequest({
+        ...args,
+        inputAmount: CurrencyAmount.fromRawAmount(ETH, '1'),
+        outputAmount: output,
+        slippage: new Percent(50, 10_000),
+      }),
+    ).toEqual({
+      tokenIn: XSWAP_NATIVE_ADDRESS,
+      tokenInChainId: UniverseChainId.Mainnet,
+      tokenOut: USDC_MAINNET.address,
+      tokenOutChainId: UniverseChainId.Mainnet,
+      amount: '2500000000',
+      type: 'EXACT_OUTPUT',
+      swapper: SWAPPER,
+      slippageBps: 50,
+    })
+  })
+
+  it('leaves the type out of an exact-input request, as before', () => {
+    expect(buildXSwapQuoteRequest({ ...args, inputAmount: CurrencyAmount.fromRawAmount(ETH, '1') })).not.toHaveProperty(
+      'type',
+    )
+  })
+
+  it('does not quote an output amount of another token or of zero', () => {
+    expect(buildXSwapQuoteRequest({ ...args, outputAmount: CurrencyAmount.fromRawAmount(ETH, '1') })).toBeUndefined()
+    expect(
+      buildXSwapQuoteRequest({ ...args, outputAmount: CurrencyAmount.fromRawAmount(USDC_MAINNET, 0) }),
+    ).toBeUndefined()
+  })
+})
+
+describe('xswapMaxInput', () => {
+  it('is the input amount of an exact-input quote', () => {
+    expect(xswapMaxInput({ inputAmount: '100' })).toBe('100')
+    expect(xswapMaxInput({ type: 'EXACT_INPUT', inputAmount: '100', amountInMax: '200' })).toBe('100')
+    expect(isXSwapExactOutput({})).toBe(false)
+  })
+
+  it('is amountInMax of an exact-output quote, and undefined without it', () => {
+    expect(xswapMaxInput({ type: 'EXACT_OUTPUT', inputAmount: '100', amountInMax: '101' })).toBe('101')
+    expect(xswapMaxInput({ type: 'EXACT_OUTPUT', inputAmount: '100' })).toBeUndefined()
+    expect(isXSwapExactOutput({ type: 'EXACT_OUTPUT' })).toBe(true)
   })
 })
 
@@ -393,7 +447,9 @@ describe('resolveXSwapLegToken', () => {
   }
 
   it('finds a listed token, ignoring address case', () => {
-    expect(resolveXSwapLegToken(byKey([usdc]), chains, 421614, usdc.address.toUpperCase().replace('0X', '0x'))).toBe(usdc)
+    expect(resolveXSwapLegToken(byKey([usdc]), chains, 421614, usdc.address.toUpperCase().replace('0X', '0x'))).toBe(
+      usdc,
+    )
   })
 
   it('resolves an unlisted wrapped native to the native token', () => {

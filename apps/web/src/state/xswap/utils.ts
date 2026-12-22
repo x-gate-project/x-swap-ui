@@ -175,6 +175,20 @@ export function pickDefaultXSwapRoute(routes: readonly XSwapQuote[]): XSwapQuote
   return routes.find((route) => route.executable) ?? routes[0]
 }
 
+/** Whether the quote buys an exact output (`EXACT_OUTPUT`, x-swap-api#63): its input is a quote, bounded by `amountInMax`. */
+export function isXSwapExactOutput(quote: Pick<XSwapQuote, 'type'>): boolean {
+  return quote.type === 'EXACT_OUTPUT'
+}
+
+/**
+ * The most of the input the quote's swap may pull: `amountInMax` for an exact-output quote (the native `value`, the
+ * Permit2 approval and permit amount), else `inputAmount`. An exact-output quote without `amountInMax` returns
+ * undefined: nothing bounds what it spends.
+ */
+export function xswapMaxInput(quote: Pick<XSwapQuote, 'type' | 'inputAmount' | 'amountInMax'>): string | undefined {
+  return isXSwapExactOutput(quote) ? quote.amountInMax : quote.inputAmount
+}
+
 /** Native value the quote's txs send: the input amount for a native input, plus a bridge's native fee (XGate). */
 export function xswapNativeValue(quote: XSwapQuote): bigint {
   return quote.txs.reduce((sum, tx) => sum + BigInt(tx.value || '0'), 0n)

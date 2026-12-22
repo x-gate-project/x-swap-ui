@@ -27,13 +27,19 @@ function formatBpsAsPercent(bps: number): string {
   return `${Number((bps / 100).toFixed(2))}%`
 }
 
-/** User-facing message for an x-swap API error. Unknown codes get a generic message. */
-export function getXSwapErrorMessage(error: Pick<XSwapError, 'code' | 'serverMessage'>): string {
+/**
+ * User-facing message for an x-swap API error. Unknown codes get a generic message. `exactOutput`: the request was
+ * EXACT_OUTPUT, which only xswap same-chain V4 routes quote, so its `no_route` says so.
+ */
+export function getXSwapErrorMessage(
+  error: Pick<XSwapError, 'code' | 'serverMessage'>,
+  { exactOutput = false }: { exactOutput?: boolean } = {},
+): string {
   switch (error.code) {
     case 'unsupported_token':
       return t('xswap.error.unsupportedToken')
     case 'no_route':
-      return t('xswap.error.noRoute')
+      return exactOutput ? t('xswap.error.noRoute.exactOutput') : t('xswap.error.noRoute')
     case 'local_unsupported':
       return t('xswap.error.localUnsupported')
     case 'invalid_slippage': {

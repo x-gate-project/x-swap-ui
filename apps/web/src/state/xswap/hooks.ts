@@ -179,8 +179,13 @@ type XSwapQuoteState =
 type UseXSwapQuoteArgs = {
   inputCurrency?: Currency
   outputCurrency?: Currency
-  /** Exact input amount. The API only quotes EXACT_INPUT. */
+  /** Exact input amount (EXACT_INPUT). Ignored when `outputAmount` is set. */
   inputAmount?: CurrencyAmount<Currency>
+  /**
+   * Exact output amount: set, the request is EXACT_OUTPUT (x-swap-api#63) and the API quotes the input, bounded by the
+   * quote's `amountInMax`. Only xswap same-chain V4 routes quote it; anything else answers `no_route`.
+   */
+  outputAmount?: CurrencyAmount<Currency>
   swapper?: string
   /** Pays the output to another address; undefined, or the swapper itself, pays the swapper. */
   recipient?: string
@@ -198,17 +203,23 @@ export function buildXSwapQuoteRequest({
   inputCurrency,
   outputCurrency,
   inputAmount,
+  outputAmount,
   swapper,
   recipient,
   slippage,
 }: Omit<UseXSwapQuoteArgs, 'enabled' | 'frozen'>): XSwapQuoteRequest | undefined {
-  if (!inputCurrency || !outputCurrency || !inputAmount || !swapper) {
+  const exactOutput = outputAmount !== undefined
+  const amount = exactOutput ? outputAmount : inputAmount
+  if (!inputCurrency || !outputCurrency || !amount || !swapper) {
     return undefined
   }
-  if (isSameXSwapToken(inputCurrency, outputCurrency) || !inputAmount.currency.equals(inputCurrency)) {
+  if (
+    isSameXSwapToken(inputCurrency, outputCurrency) ||
+    !amount.currency.equals(exactOutput ? outputCurrency : inputCurrency)
+  ) {
     return undefined
   }
-  if (!inputAmount.greaterThan(0)) {
+  if (!amount.greaterThan(0)) {
     return undefined
   }
   return {
@@ -216,7 +227,9 @@ export function buildXSwapQuoteRequest({
     tokenInChainId: inputCurrency.chainId,
     tokenOut: toXSwapAddress(outputCurrency),
     tokenOutChainId: outputCurrency.chainId,
-    amount: inputAmount.quotient.toString(),
+    amount: amount.quotient.toString(),
+    // Exact input stays the API default, so its request is unchanged.
+    ...(exactOutput && { type: 'EXACT_OUTPUT' as const }),
     swapper,
     // A new recipient is a new request (query key), so changing it re-quotes.
     ...(xswapQuoteRecipient(recipient, swapper) && { recipient }),
@@ -229,10 +242,19 @@ export function buildXSwapQuoteRequest({
  * class is the cross-chain flow.
  */
 export function useXSwapQuote({ enabled = true, frozen = false, ...args }: UseXSwapQuoteArgs): XSwapQuoteState {
-  const { inputCurrency, outputCurrency, inputAmount, swapper, recipient, slippage } = args
+  const { inputCurrency, outputCurrency, inputAmount, outputAmount, swapper, recipient, slippage } = args
   const request = useMemo(
-    () => buildXSwapQuoteRequest({ inputCurrency, outputCurrency, inputAmount, swapper, recipient, slippage }),
-    [inputAmount, inputCurrency, outputCurrency, recipient, slippage, swapper],
+    () =>
+      buildXSwapQuoteRequest({
+        inputCurrency,
+        outputCurrency,
+        inputAmount,
+        outputAmount,
+        swapper,
+        recipient,
+        slippage,
+      }),
+    [inputAmount, inputCurrency, outputAmount, outputCurrency, recipient, slippage, swapper],
   )
   // Debounce on a string so a new but equal request object (e.g. a re-created amount) does not restart the timer.
   const requestJson = request ? JSON.stringify(request) : undefined
@@ -267,7 +289,11 @@ export function useXSwapQuote({ enabled = true, frozen = false, ...args }: UseXS
     }
     if (error) {
       const xswapError = toXSwapError(error)
-      return { status: 'error', error: xswapError, message: getXSwapErrorMessage(xswapError) }
+      return {
+        status: 'error',
+        error: xswapError,
+        message: getXSwapErrorMessage(xswapError, { exactOutput: request.type === 'EXACT_OUTPUT' }),
+      }
     }
     if (data) {
       return { status: 'success', response: data, flow: getXSwapFlow(data.routeClass), refreshing: isFetching }

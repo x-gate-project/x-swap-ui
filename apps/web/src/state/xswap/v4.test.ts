@@ -10,6 +10,7 @@ import {
   JOC_SANDBOX_CHAIN_ID,
   formatXSwapFeePips,
   isSameXSwapV4Pools,
+  isXSwapExactOutputChain,
   isXSwapV4Leg,
   xswapHasDynamicFee,
   xswapHasUnlistedHook,
@@ -119,6 +120,16 @@ describe('xswapV4HookInfo with pools[]', () => {
       pools: [v4Pool('0x0000000000000000000000000000000000000000'), { protocol: 'v3', hooks: MOCK_UNLISTED_HOOK }],
     }
     expect(xswapV4HookInfo(leg)).toEqual({ status: 'none' })
+  })
+})
+
+describe('isXSwapExactOutputChain', () => {
+  it('allows exact output on the JOC sandbox only', () => {
+    expect(isXSwapExactOutputChain(JOC_SANDBOX_CHAIN_ID)).toBe(true)
+  })
+
+  it.each([1, 8453, 81, 11155111, undefined])('keeps exact input only on chain %s', (chainId) => {
+    expect(isXSwapExactOutputChain(chainId)).toBe(false)
   })
 })
 

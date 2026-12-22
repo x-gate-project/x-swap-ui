@@ -7,6 +7,18 @@ export const XSWAP_V4_DYNAMIC_FEE_FLAG = 0x800000
 /** Chain id of the JOC sandbox (`https://rpc-1.sandbox1.japanopenchain.org:8545/`), where V4 is deployed first. */
 export const JOC_SANDBOX_CHAIN_ID = 1337
 
+/**
+ * Chains where the API quotes EXACT_OUTPUT: x-swap-api#63 answers it for xswap same-chain V4 routes only, and the
+ * backend only routes V4 on the JOC sandbox. Any other chain rejects the request (an API without #63 answers 400) or
+ * has no V4 route, so its output field stays read-only there.
+ */
+const XSWAP_EXACT_OUTPUT_CHAIN_IDS: readonly number[] = [JOC_SANDBOX_CHAIN_ID]
+
+/** Whether the output amount can be typed (an EXACT_OUTPUT quote) on an x-swap API chain. */
+export function isXSwapExactOutputChain(chainId: number | undefined): boolean {
+  return chainId !== undefined && XSWAP_EXACT_OUTPUT_CHAIN_IDS.includes(chainId)
+}
+
 /** A V4 hook that passed a code review. `review` says what was checked. */
 type XSwapV4Hook = { address: string; name: string; review: string }
 
