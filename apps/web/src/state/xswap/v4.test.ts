@@ -9,10 +9,13 @@ import { XSwapSwapLeg } from 'state/xswap/types'
 import {
   JOC_SANDBOX_CHAIN_ID,
   formatXSwapFeePips,
+  isSameXSwapV4Pools,
+  isXSwapV4Leg,
   xswapHasDynamicFee,
   xswapHasUnlistedHook,
   xswapV4Fee,
   xswapV4HookInfo,
+  xswapV4PoolIds,
 } from 'state/xswap/v4'
 
 const V3_LEG: XSwapSwapLeg = {
@@ -144,5 +147,31 @@ describe('xswapV4Fee', () => {
   it('tells a route with a dynamic-fee pool', () => {
     expect(xswapHasDynamicFee([MOCK_V4_HOOKLESS_LEG, MOCK_V4_DYNAMIC_LEG])).toBe(true)
     expect(xswapHasDynamicFee([MOCK_V4_HOOKLESS_LEG])).toBe(false)
+  })
+})
+
+describe('xswapV4PoolIds', () => {
+  it('lists the V4 pools in route order and skips other legs', () => {
+    expect(xswapV4PoolIds([MOCK_V4_DYNAMIC_LEG, V3_LEG, MOCK_V4_HOOKLESS_LEG])).toEqual([
+      MOCK_V4_DYNAMIC_LEG.poolId,
+      MOCK_V4_HOOKLESS_LEG.poolId,
+    ])
+  })
+
+  it('is undefined without a V4 pool id', () => {
+    expect(xswapV4PoolIds([V3_LEG])).toBeUndefined()
+    expect(xswapV4PoolIds(undefined)).toBeUndefined()
+  })
+
+  it('compares the pools of two routes', () => {
+    expect(isSameXSwapV4Pools([MOCK_V4_HOOKLESS_LEG], [{ ...MOCK_V4_HOOKLESS_LEG, amountIn: '2' }])).toBe(true)
+    expect(isSameXSwapV4Pools([MOCK_V4_HOOKLESS_LEG], [MOCK_V4_UNLISTED_HOOK_LEG])).toBe(false)
+    expect(isSameXSwapV4Pools([MOCK_V4_HOOKLESS_LEG], undefined)).toBe(false)
+    expect(isSameXSwapV4Pools([V3_LEG], undefined)).toBe(true)
+  })
+
+  it('tells V4 legs apart', () => {
+    expect(isXSwapV4Leg(MOCK_V4_HOOKLESS_LEG)).toBe(true)
+    expect(isXSwapV4Leg(V3_LEG)).toBe(false)
   })
 })

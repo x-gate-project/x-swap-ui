@@ -115,3 +115,19 @@ export function xswapV4Fee(leg: XSwapSwapLeg): XSwapV4Fee | undefined {
 export function xswapHasDynamicFee(legs: XSwapLeg[] | undefined): boolean {
   return Boolean(legs?.some((leg) => isXSwapV4Leg(leg) && xswapV4Fee(leg)?.dynamic))
 }
+
+/**
+ * The quoted V4 pools in route order (`poolId = keccak256(abi.encode(PoolKey))`), sent back on refresh and permit so
+ * the swap fills the pools the user was shown. Undefined when the route has no V4 leg with a `poolId`.
+ */
+export function xswapV4PoolIds(legs: XSwapLeg[] | undefined): string[] | undefined {
+  const poolIds = (legs ?? []).flatMap((leg) => (isXSwapV4Leg(leg) && leg.poolId ? [leg.poolId] : []))
+  return poolIds.length ? poolIds : undefined
+}
+
+/** Whether two routes fill the same V4 pools, in the same order. */
+export function isSameXSwapV4Pools(a: XSwapLeg[] | undefined, b: XSwapLeg[] | undefined): boolean {
+  const left = xswapV4PoolIds(a) ?? []
+  const right = xswapV4PoolIds(b) ?? []
+  return left.length === right.length && left.every((id, i) => id.toLowerCase() === right[i].toLowerCase())
+}
