@@ -43,7 +43,7 @@ export type V4RunResult = {
   spent: bigint
 }
 
-type OrderBody = { id?: string; status?: string; provider?: string }
+type OrderBody = { id?: string; status?: string; provider?: string; actualInputAmount?: string }
 type QuoteBody = {
   quoteId?: string
   type?: string
@@ -70,6 +70,7 @@ export async function runV4Route(page: Page, route: V4Route, key: Hex, rpc: stri
   const apiLog: string[] = []
   let orderId: string | undefined
   let lastQuote: QuoteBody | undefined
+  let actualInput: string | undefined
   page.on('response', async (r) => {
     const url = r.url()
     if (!url.includes('/api/xswap/v1/')) {
@@ -77,6 +78,11 @@ export async function runV4Route(page: Page, route: V4Route, key: Hex, rpc: stri
     }
     const path = url.slice(url.indexOf('/api/xswap/v1/') + 13)
     const method = r.request().method()
+    if (method === 'GET' && path.startsWith('/orders/')) {
+      const order = (await r.json().catch(() => null)) as OrderBody | null
+      actualInput = order?.actualInputAmount ?? actualInput
+      return
+    }
     if (method !== 'POST') {
       return
     }
@@ -201,6 +207,9 @@ export async function runV4Route(page: Page, route: V4Route, key: Hex, rpc: stri
         expect(swaps[0].value, 'native exact output sends amountInMax as value').toBe(BigInt(lastQuote.amountInMax))
         expect(result.spent, 'the unspent JOC came back').toBeLessThan(swaps[0].value)
       }
+      // The order reports what the wallet spent, and the tracker shows it instead of amountInMax (#142).
+      await expect.poll(() => actualInput, { message: 'actualInputAmount' }).toBe(result.spent.toString())
+      await expect(swap.tracker.getByTestId('xswap-order-summary')).not.toContainText('up to')
     }
     return result
   } finally {

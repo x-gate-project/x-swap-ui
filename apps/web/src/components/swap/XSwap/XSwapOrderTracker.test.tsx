@@ -104,6 +104,50 @@ describe('XSwapOrderTracker', () => {
     expect(link).toHaveTextContent('0x0000…00Aa')
   })
 
+  describe('input', () => {
+    // JOC -> exactly 0.005 USDTX on JOC: the swap may pull up to 0.005348 JOC and refunds the change (#142).
+    const EXACT_OUT: XSwapOrder = {
+      ...ORDER,
+      provider: 'xswap',
+      routeClass: 'local',
+      tradeType: 'EXACT_OUTPUT',
+      tokenIn: { chainId: 10081, address: XSWAP_NATIVE_ADDRESS, amount: '5348000000000000' },
+      inputAmount: '5243000000000000',
+      amountInMax: '5348000000000000',
+      outputAmount: '5000',
+      minOutputAmount: '5000',
+      actualOutputAmount: undefined,
+      status: 'SUBMITTED',
+      state: 'pending',
+      composeTxHash: undefined,
+      lzGuid: undefined,
+      fillTxHash: undefined,
+    }
+
+    it('shows an exact-input order its input', () => {
+      renderTracker(ORDER)
+      expect(screen.getByTestId('xswap-order-summary')).toHaveTextContent(/^200 JOCX \(Arbitrum Sepolia\)/)
+    })
+
+    it('shows an exact-output order up to amountInMax until the spent input is known', () => {
+      renderTracker(EXACT_OUT)
+      expect(screen.getByTestId('xswap-order-summary')).toHaveTextContent(/^up to 0\.005348 JOC \(JOC Testnet\)/)
+    })
+
+    it('shows an exact-output order the input it spent once the tracker read it', () => {
+      renderTracker({
+        ...EXACT_OUT,
+        status: 'FILLED',
+        state: 'success',
+        actualInputAmount: '5243929264010013',
+        actualOutputAmount: '5000',
+      })
+      const summary = screen.getByTestId('xswap-order-summary')
+      expect(summary).toHaveTextContent(/^0\.005243 JOC \(JOC Testnet\)/)
+      expect(summary).not.toHaveTextContent('up to')
+    })
+  })
+
   it('hides the recipient when the order pays the swapper', () => {
     renderTracker({ ...ORDER, recipient: ORDER.swapper.toLowerCase() })
     expect(screen.queryByTestId('xswap-order-recipient')).not.toBeInTheDocument()

@@ -1169,6 +1169,7 @@
   "xswap.order.status.submitted": "Submitted",
   "xswap.order.stuck": "This order is taking longer than expected. Your funds stay with the bridge until it fills or refunds.",
   "xswap.order.title": "Order",
+  "xswap.order.upTo": "up to {{amount}}",
   "xswap.route.best": "Best",
   "xswap.route.eta": "Estimated time",
   "xswap.route.expectedIn": "Expected input",

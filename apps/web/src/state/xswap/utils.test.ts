@@ -1,7 +1,7 @@
 import { CurrencyAmount, Percent, Token } from '@uniswap/sdk-core'
 import { DAI, USDC_MAINNET, nativeOnChain } from 'constants/tokens'
 import { buildXSwapQuoteRequest } from 'state/xswap/hooks'
-import { XSwapQuote, XSwapToken } from 'state/xswap/types'
+import { XSwapOrder, XSwapQuote, XSwapToken } from 'state/xswap/types'
 import {
   XSWAP_NATIVE_ADDRESS,
   buildXSwapReachability,
@@ -28,6 +28,7 @@ import {
   xswapMaxInput,
   xswapNativeRefundableInput,
   xswapNativeValue,
+  xswapOrderInput,
   xswapQuoteRecipient,
   xswapTokenToCurrency,
 } from 'state/xswap/utils'
@@ -246,6 +247,32 @@ describe('xswapMaxInput', () => {
     expect(xswapMaxInput({ type: 'EXACT_OUTPUT', inputAmount: '100', amountInMax: '101' })).toBe('101')
     expect(xswapMaxInput({ type: 'EXACT_OUTPUT', inputAmount: '100' })).toBeUndefined()
     expect(isXSwapExactOutput({ type: 'EXACT_OUTPUT' })).toBe(true)
+  })
+})
+
+describe('xswapOrderInput', () => {
+  const order = (over: Partial<XSwapOrder>) =>
+    ({ tokenIn: { chainId: 1337, address: XSWAP_NATIVE_ADDRESS, amount: '5348000000000000' }, ...over }) as XSwapOrder
+
+  it('shows an exact-input order its input', () => {
+    expect(xswapOrderInput(order({}))).toEqual({ amount: '5348000000000000', upTo: false })
+    expect(xswapOrderInput(order({ tradeType: 'EXACT_INPUT', actualInputAmount: '1' }))).toEqual({
+      amount: '5348000000000000',
+      upTo: false,
+    })
+  })
+
+  it('shows an exact-output order up to amountInMax until the spent input is known, then the spent input', () => {
+    const exactOut = {
+      tradeType: 'EXACT_OUTPUT' as const,
+      inputAmount: '5243000000000000',
+      amountInMax: '5348000000000000',
+    }
+    expect(xswapOrderInput(order(exactOut))).toEqual({ amount: '5348000000000000', upTo: true })
+    expect(xswapOrderInput(order({ ...exactOut, actualInputAmount: '5243929264010013' }))).toEqual({
+      amount: '5243929264010013',
+      upTo: false,
+    })
   })
 })
 

@@ -15,7 +15,7 @@ import { t } from 'i18n'
 import { X } from 'react-feather'
 import { isXSwapOrderTerminal, useXSwapOrder, useXSwapTokenLookup } from 'state/xswap/hooks'
 import { XSwapOrder, XSwapOrderStatus } from 'state/xswap/types'
-import { shortenXSwapHash, xgateScanUrl, xswapQuoteRecipient } from 'state/xswap/utils'
+import { shortenXSwapHash, xgateScanUrl, xswapOrderInput, xswapQuoteRecipient } from 'state/xswap/utils'
 import styled, { useTheme } from 'styled-components'
 import { ExternalLink } from 'theme/components'
 
@@ -125,6 +125,15 @@ export function XSwapOrderTracker({ order: initial, onClose }: { order: XSwapOrd
   const nativeSymbol = useXSwapNativeSymbol()
   const out = (amount: string) =>
     formatXSwapTokenAmount(lookup, nativeSymbol, order.tokenOut.chainId, order.tokenOut.address, amount)
+  // EXACT_OUTPUT: what the swap spent once known, "up to" amountInMax until then (x-swap-ui#142).
+  const input = xswapOrderInput(order)
+  const amountIn = formatXSwapTokenAmount(
+    lookup,
+    nativeSymbol,
+    order.tokenIn.chainId,
+    order.tokenIn.address,
+    input.amount,
+  )
 
   const path = timeline(order.status)
   const at = path.indexOf(order.status)
@@ -141,16 +150,10 @@ export function XSwapOrderTracker({ order: initial, onClose }: { order: XSwapOrd
           <X size={18} color={theme.neutral2} />
         </CloseButton>
       </Row>
-      <Muted>
-        {formatXSwapTokenAmount(
-          lookup,
-          nativeSymbol,
-          order.tokenIn.chainId,
-          order.tokenIn.address,
-          order.tokenIn.amount,
-        )}{' '}
-        ({chainName(order.tokenIn.chainId)}) → {lookup(order.tokenOut.chainId, order.tokenOut.address)?.symbol ?? ''} (
-        {chainName(order.tokenOut.chainId)}) · {xswapProviderName(order.provider)}
+      <Muted data-testid="xswap-order-summary">
+        {input.upTo ? t('xswap.order.upTo', { amount: amountIn }) : amountIn} ({chainName(order.tokenIn.chainId)}) →{' '}
+        {lookup(order.tokenOut.chainId, order.tokenOut.address)?.symbol ?? ''} ({chainName(order.tokenOut.chainId)}) ·{' '}
+        {xswapProviderName(order.provider)}
       </Muted>
 
       {order.stuck && <Muted style={{ color: theme.critical }}>{t('xswap.order.stuck')}</Muted>}
@@ -231,7 +234,9 @@ export function XSwapOrderTracker({ order: initial, onClose }: { order: XSwapOrd
           <>
             <dt>{t('xswap.order.lzMessage')}</dt>
             <dd>
-              <ExternalLink href={xgateScanUrl(order.lzGuid, order.tokenIn.chainId, order.tokenOut.chainId)}>{shortenXSwapHash(order.lzGuid, 6)}</ExternalLink>
+              <ExternalLink href={xgateScanUrl(order.lzGuid, order.tokenIn.chainId, order.tokenOut.chainId)}>
+                {shortenXSwapHash(order.lzGuid, 6)}
+              </ExternalLink>
             </dd>
           </>
         )}
