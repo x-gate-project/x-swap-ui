@@ -340,7 +340,7 @@ export function CurrencySearch({
                   isLoading={currencySearchResultsLoading}
                   searchQuery={searchQuery}
                   isAddressSearch={isAddressSearch}
-                  balances={balanceMap}
+                  balances={xswapApiTokens ? xswapSearchResults.balances : balanceMap}
                 />
               )}
             </AutoSizer>

@@ -1,13 +1,20 @@
 import { renderHook } from '@testing-library/react'
-import { Token } from '@uniswap/sdk-core'
+import { CurrencyAmount, Token } from '@uniswap/sdk-core'
 import { CurrencyListRow } from 'components/SearchModal/CurrencyList'
 import { useXSwapCurrencySearchResults } from 'components/SearchModal/useXSwapCurrencySearchResults'
+import { useCurrencyBalances } from 'lib/hooks/useCurrencyBalance'
 import { XSwapTokenEntry, useXSwapTokenCurrencies } from 'state/xswap/hooks'
 import { XSwapToken } from 'state/xswap/types'
+import { currencyKey } from 'utils/currencyKey'
+
+let mockWalletChainId = 11155111
+let mockBackendBalances = {}
 
 jest.mock('state/xswap/hooks', () => ({ useXSwapTokenCurrencies: jest.fn() }))
 jest.mock('state/swap/hooks', () => ({ useSwapAndLimitContext: () => ({ chainId: 11155111 }) }))
-jest.mock('hooks/useTokenBalances', () => ({ useTokenBalances: () => ({ balanceMap: {} }) }))
+jest.mock('hooks/useTokenBalances', () => ({ useTokenBalances: () => ({ balanceMap: mockBackendBalances }) }))
+jest.mock('hooks/useAccount', () => ({ useAccount: () => ({ address: '0xabc', chainId: mockWalletChainId }) }))
+jest.mock('lib/hooks/useCurrencyBalance', () => ({ useCurrencyBalances: jest.fn() }))
 
 const SEPOLIA = 11155111
 const CIRCLE_USDC = '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238'
@@ -34,6 +41,7 @@ describe('useXSwapCurrencySearchResults token names', () => {
 
   beforeEach(() => {
     ;(useXSwapTokenCurrencies as jest.Mock).mockReturnValue({ entries, loading: false })
+    jest.mocked(useCurrencyBalances).mockReturnValue([])
   })
 
   const rowOf = (rows: CurrencyListRow[], address: string) =>
@@ -61,5 +69,46 @@ describe('useXSwapCurrencySearchResults token names', () => {
 
     expect(rowOf(result.current.allCurrencyRows, STARGATE_USDC)).toBeDefined()
     expect(rowOf(result.current.allCurrencyRows, CIRCLE_USDC)).toBeUndefined()
+  })
+})
+
+describe('useXSwapCurrencySearchResults balances', () => {
+  const circle = new Token(SEPOLIA, CIRCLE_USDC, 6, 'USDC', 'USDC')
+  const stargate = new Token(SEPOLIA, STARGATE_USDC, 6, 'USDC', 'USDC')
+  const entries: XSwapTokenEntry[] = [
+    { token: apiToken(CIRCLE_USDC), currency: circle },
+    { token: apiToken(STARGATE_USDC), currency: stargate },
+  ]
+
+  beforeEach(() => {
+    ;(useXSwapTokenCurrencies as jest.Mock).mockReturnValue({ entries, loading: false })
+    // Only the first token has been read.
+    jest
+      .mocked(useCurrencyBalances)
+      .mockImplementation((_, currencies) =>
+        (currencies ?? []).map((c) => (c === circle ? CurrencyAmount.fromRawAmount(circle, '1500000') : undefined)),
+      )
+    mockBackendBalances = {
+      [currencyKey(circle)]: { usdValue: 3, balance: 3 },
+      [currencyKey(stargate)]: { usdValue: 5, balance: 5 },
+    }
+  })
+
+  afterEach(() => {
+    mockWalletChainId = SEPOLIA
+    mockBackendBalances = {}
+  })
+
+  it('prefers the balances read on the wallet chain and keeps the others', () => {
+    const { result } = renderHook(() => useXSwapCurrencySearchResults({}))
+    expect(result.current.balances[currencyKey(circle)]).toEqual({ usdValue: 3, balance: 1.5 })
+    expect(result.current.balances[currencyKey(stargate)]).toEqual({ usdValue: 5, balance: 5 })
+  })
+
+  it('reads nothing on chain for another chain than the wallet', () => {
+    mockWalletChainId = 10081
+    const { result } = renderHook(() => useXSwapCurrencySearchResults({}))
+    expect(useCurrencyBalances).toHaveBeenLastCalledWith('0xabc', [])
+    expect(result.current.balances).toEqual(mockBackendBalances)
   })
 })
