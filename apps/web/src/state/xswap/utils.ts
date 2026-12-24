@@ -175,6 +175,14 @@ export function pickDefaultXSwapRoute(routes: readonly XSwapQuote[]): XSwapQuote
   return routes.find((route) => route.executable) ?? routes[0]
 }
 
+/**
+ * Whether the quote is priced only because the swapper holds less than the input (x-swap-api#43). The route can be sent
+ * once the wallet is funded, unlike a quote-only route whose contracts are not live yet.
+ */
+export function isXSwapInsufficientBalance(quote: Pick<XSwapQuote, 'executable' | 'unexecutableReason'>): boolean {
+  return !quote.executable && quote.unexecutableReason === 'insufficient_balance'
+}
+
 /** Whether the quote buys an exact output (`EXACT_OUTPUT`, x-swap-api#63): its input is a quote, bounded by `amountInMax`. */
 export function isXSwapExactOutput(quote: Pick<XSwapQuote, 'type'>): boolean {
   return quote.type === 'EXACT_OUTPUT'

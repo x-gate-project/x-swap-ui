@@ -67,6 +67,7 @@ import { XSwapOrder } from 'state/xswap/types'
 import {
   getXSwapDestinationStatus,
   isXSwapExactOutput,
+  isXSwapInsufficientBalance,
   parseXSwapRecipient,
   pickDefaultXSwapRoute,
   xswapMaxInput,
@@ -420,6 +421,13 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
     .map((c) => (c ? `${c.chainId}-${c.isNative ? 'native' : c.address.toLowerCase()}` : ''))
     .join('|')
   useEffect(() => setXSwapPickedRoute(undefined), [xswapPairKey])
+  // Why the execute panel dropped its last attempt for a new quote (x-gate-project/x-swap-ui#140): the re-quote unmounts
+  // the panel, so the message lives here. Another pair, amount or wallet is another swap and drops it.
+  const [xswapRequoteNotice, setXSwapRequoteNotice] = useState<string>()
+  useEffect(
+    () => setXSwapRequoteNotice(undefined),
+    [account.address, independentField, typedValue, xswapPairKey, xswapRecipient],
+  )
   const xswapDefaultRoute = xswapRouteOptions && pickDefaultXSwapRoute(xswapRouteOptions)
   const xswapSelectedQuote = xswapRouteOptions?.find((q) => xswapRouteKey(q) === xswapPickedRoute) ?? xswapDefaultRoute
   // A default other than `best` is pinned like a pick: a re-quote whose ranking changes must not switch the provider
@@ -462,6 +470,16 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
   const xswapFeeBalance = useCurrencyBalance(account.address, xswapFeeCurrency)
   const xswapInputError = useMemo(() => {
     const balance = currencyBalances[Field.INPUT]
+    // The API priced the route only because the wallet holds less than the input (x-swap-api#43). Said even when the
+    // balance cannot be read here.
+    if (!xswapExecuting && xswapSelectedQuote && isXSwapInsufficientBalance(xswapSelectedQuote)) {
+      const tokenSymbol = currencies[Field.INPUT]?.symbol
+      return tokenSymbol ? (
+        <Trans i18nKey="common.insufficientTokenBalance.error" values={{ tokenSymbol }} />
+      ) : (
+        <Trans i18nKey="common.insufficientBalance.error" />
+      )
+    }
     // While executing, the deposit itself lowers the balance.
     if (xswapExecuting || !xswapSelectedQuote?.executable || !balance) {
       return undefined
@@ -481,7 +499,7 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
     return value > 0n && xswapFeeBalance && BigInt(xswapFeeBalance.quotient.toString()) < value ? (
       <Trans i18nKey="xswap.execute.error.insufficientFee" values={{ symbol: xswapFeeBalance.currency.symbol }} />
     ) : undefined
-  }, [currencyBalances, xswapExecuting, xswapFeeBalance, xswapSelectedQuote])
+  }, [currencies, currencyBalances, xswapExecuting, xswapFeeBalance, xswapSelectedQuote])
   const xswapOutput = useMemo(() => {
     const outputCurrency = currencies[Field.OUTPUT]
     return xswapSelectedQuote && outputCurrency
@@ -953,6 +971,8 @@ export function SwapForm({ disableTokenInputs = false, onCurrencyChange }: SwapF
               executableAlternative={xswapExecutableAlternative}
               onSelectRoute={setXSwapPickedRoute}
               inputError={swapInputError ?? xswapRecipientError ?? xswapInputError}
+              requoteNotice={xswapRequoteNotice}
+              onRequoteNotice={setXSwapRequoteNotice}
               payee={xswapPayee}
               onExecutingChange={setXSwapExecuting}
               onOrder={handleXSwapOrder}
