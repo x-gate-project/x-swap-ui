@@ -15,6 +15,7 @@ import {
   isSameXSwapAddress,
   isSameXSwapToken,
   isXSwapExactOutput,
+  isXSwapInsufficientBalance,
   parseXSwapRecipient,
   percentToBps,
   pickDefaultXSwapRoute,
@@ -246,6 +247,18 @@ describe('xswapMaxInput', () => {
     expect(xswapMaxInput({ type: 'EXACT_OUTPUT', inputAmount: '100', amountInMax: '101' })).toBe('101')
     expect(xswapMaxInput({ type: 'EXACT_OUTPUT', inputAmount: '100' })).toBeUndefined()
     expect(isXSwapExactOutput({ type: 'EXACT_OUTPUT' })).toBe(true)
+  })
+})
+
+describe('isXSwapInsufficientBalance', () => {
+  it('is true for a quote priced only because the swapper holds less than the input', () => {
+    expect(isXSwapInsufficientBalance({ executable: false, unexecutableReason: 'insufficient_balance' })).toBe(true)
+  })
+
+  it('is false for a quote-only route, an executable quote and an unknown reason', () => {
+    expect(isXSwapInsufficientBalance({ executable: false })).toBe(false)
+    expect(isXSwapInsufficientBalance({ executable: true, unexecutableReason: 'insufficient_balance' })).toBe(false)
+    expect(isXSwapInsufficientBalance({ executable: false, unexecutableReason: 'something_else' })).toBe(false)
   })
 })
 

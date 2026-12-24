@@ -39,7 +39,7 @@ import { getXSwapFeeOverrides } from 'state/xswap/fees'
 import { useXSwapRequote } from 'state/xswap/hooks'
 import { useAddXSwapOrderToHistory, useXSwapTxAdder } from 'state/xswap/transactions'
 import { XSwapOrder, XSwapPermitTypedData, XSwapQuote, XSwapTx } from 'state/xswap/types'
-import { getXSwapFlow, isXSwapExactOutput } from 'state/xswap/utils'
+import { getXSwapFlow, isXSwapExactOutput, isXSwapInsufficientBalance } from 'state/xswap/utils'
 import styled from 'styled-components'
 import { ThemedText } from 'theme/components'
 import { InterfaceChainId } from 'uniswap/src/types/chains'
@@ -201,6 +201,13 @@ type Props = {
   onSelectRoute?: (routeKey: string) => void
   /** Why the swap cannot go on (no wallet, no balance, …); shown on the button. */
   inputError?: ReactNode
+  /**
+   * Why the last attempt was dropped for a new quote (e.g. the price or route changed). The new quote replaces the panel's
+   * content, so the parent keeps the message until the next attempt or another swap.
+   */
+  requoteNotice?: string
+  /** Sets or clears `requoteNotice`. */
+  onRequoteNotice?: (notice: string | undefined) => void
   /** Who the output must go to; every quote sent is checked against it. */
   payee?: XSwapPayee
   onExecutingChange: (executing: boolean) => void
@@ -223,6 +230,8 @@ export function XSwapExecutePanel({
   executableAlternative,
   onSelectRoute,
   inputError,
+  requoteNotice,
+  onRequoteNotice,
   payee,
   onExecutingChange,
   onOrder,
@@ -267,6 +276,7 @@ export function XSwapExecutePanel({
     }
     setExecuting(selected)
     setError(undefined)
+    onRequoteNotice?.(undefined)
     setSteps(undefined)
     setRegistering(false)
     try {
@@ -290,23 +300,29 @@ export function XSwapExecutePanel({
     } catch (e) {
       logger.warn('XSwapExecutePanel', 'execute', 'x-swap order failed', e)
       setSteps((current) => current?.map((step) => (step.status === 'active' ? { ...step, status: 'error' } : step)))
-      setError(toExecutionError(e, selected.tokenIn.chainId))
+      const executionError = toExecutionError(e, selected.tokenIn.chainId)
+      setError(executionError)
       // After a timeout the next quote tells whether the approval took effect meanwhile.
       if (
         e instanceof XSwapQuoteExpiredError ||
         e instanceof XSwapQuoteChangedError ||
         e instanceof XSwapApprovalTimeoutError
       ) {
+        // The re-quote drops the cached quote, so this panel goes away until the new one is back: the parent keeps the
+        // message for it.
+        onRequoteNotice?.(executionError.message)
         requote()
       }
     } finally {
       setExecuting(undefined)
       setRegistering(false)
     }
-  }, [addOrderToHistory, addTx, deps, onOrder, payee, requote, selected])
+  }, [addOrderToHistory, addTx, deps, onOrder, onRequoteNotice, payee, requote, selected])
 
   const busy = Boolean(executing)
   const nativeSymbol = useXSwapNativeSymbol()
+  // This attempt's error, else why the previous attempt was dropped for this quote.
+  const shownError = error ?? (requoteNotice ? { message: requoteNotice } : undefined)
 
   return (
     <Wrapper data-testid="xswap-execute">
@@ -314,7 +330,13 @@ export function XSwapExecutePanel({
       <XSwapUnlistedHookWarning legs={quote.legs} />
       {/* Exact output of the native token: the wallet sends `amountInMax` and gets the unspent part back. */}
       <XSwapNativeRefundNote quote={quote} nativeSymbol={nativeSymbol(quote.tokenIn.chainId)} />
-      {!quote.executable ? (
+      {isXSwapInsufficientBalance(quote) ? (
+        // Priced only because the wallet holds less than the input (x-swap-api#43): say so, not "quote only". The form's
+        // own check names the token once the balance is read.
+        <ButtonPrimary $borderRadius="16px" disabled={true} data-testid="xswap-insufficient-balance">
+          <Text fontSize={20}>{inputError ?? t('common.insufficientBalance.error')}</Text>
+        </ButtonPrimary>
+      ) : !quote.executable ? (
         // Priced only: contracts are not deployed on this route yet, there is nothing to sign.
         <GrayCard style={{ textAlign: 'center' }} data-testid="xswap-quote-only">
           <ThemedText.DeprecatedMain mb="4px">{t('xswap.execute.quoteOnly')}</ThemedText.DeprecatedMain>
@@ -362,13 +384,13 @@ export function XSwapExecutePanel({
       )}
       {registering && <Muted>{t('xswap.execute.registering')}</Muted>}
 
-      {error && (
+      {shownError && (
         <ErrorText data-testid="xswap-execute-error">
-          {error.message}
-          {error.depositHash && (
+          {shownError.message}
+          {shownError.depositHash && (
             <>
               {' '}
-              <TxLink chainId={error.depositHash.chainId} hash={error.depositHash.hash} />
+              <TxLink chainId={shownError.depositHash.chainId} hash={shownError.depositHash.hash} />
             </>
           )}
         </ErrorText>

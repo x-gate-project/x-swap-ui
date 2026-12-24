@@ -198,8 +198,14 @@ export type XSwapQuote = {
   etaSec: number
   /** Unix ms. */
   expiresAt: number
-  /** false: priced only (contracts not deployed on a chain yet), `txs` is empty. */
+  /** false: priced only (contracts not deployed on a chain yet, or see `unexecutableReason`), `txs` is empty. */
   executable: boolean
+  /**
+   * Why `executable` is false, when the route itself could be sent: `insufficient_balance`, the swapper holds less than
+   * the input (x-swap-api#43). Unset for a route that is not live yet, and by an API older than that.
+   */
+  // eslint-disable-next-line @typescript-eslint/ban-types -- `string & {}` keeps literal autocompletion
+  unexecutableReason?: 'insufficient_balance' | (string & {})
   fallbackToken?: string
   destSwap: boolean
   shape?: XSwapShape
