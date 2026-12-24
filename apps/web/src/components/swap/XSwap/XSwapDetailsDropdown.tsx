@@ -31,6 +31,7 @@ import {
   formatXSwapEta,
   formatXSwapUnits,
   isXSwapExactOutput,
+  isXSwapInsufficientBalance,
   xswapBridgeNativeFee,
   xswapQuoteRecipient,
 } from 'state/xswap/utils'
@@ -407,7 +408,8 @@ export function XSwapDetailsDropdown({
                     <ThemedText.BodySmall>
                       {xswapRouteName(route)}
                       {route.quoteId === bestQuoteId && ` · ${t('xswap.route.best')}`}
-                      {!route.executable && ` · ${t('xswap.route.quoteOnly')}`}
+                      {/* Short of the input is not "quote only": the route can be sent once the wallet is funded. */}
+                      {!route.executable && !isXSwapInsufficientBalance(route) && ` · ${t('xswap.route.quoteOnly')}`}
                       {` · ~${formatXSwapEta(route.etaSec)}`}
                     </ThemedText.BodySmall>
                     {/* Exact output: every route buys the same amount, so a route is compared by what it spends. */}
