@@ -30,6 +30,9 @@ export const wagmiConfig = createConfig({
       appLogoUrl: UNISWAP_LOGO,
       reloadOnDisconnect: false,
       enableMobileWalletLink: true,
+      // The SDK injects its telemetry as an inline script, which the page's CSP blocks with a console error
+      // (x-gate-project/x-swap-ui#140).
+      preference: { options: 'all', telemetry: false },
     }),
     safe(),
   ],

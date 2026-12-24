@@ -1,7 +1,10 @@
 import { Currency } from '@uniswap/sdk-core'
 import { CurrencyListRow, CurrencyListSectionTitle } from 'components/SearchModal/CurrencyList'
+import { useAccount } from 'hooks/useAccount'
 import { useTokenBalances } from 'hooks/useTokenBalances'
 import { t } from 'i18n'
+import { useCurrencyBalances } from 'lib/hooks/useCurrencyBalance'
+import { TokenBalances } from 'lib/hooks/useTokenList/sorting'
 import { useMemo } from 'react'
 import { useSwapAndLimitContext } from 'state/swap/hooks'
 import { XSwapTokenEntry, useXSwapTokenCurrencies } from 'state/xswap/hooks'
@@ -52,12 +55,34 @@ export function useXSwapCurrencySearchResults({
   enabled = true,
 }: XSwapCurrencySearchParams): {
   allCurrencyRows: CurrencyListRow[]
+  /** Balances for the rows: read on chain for the wallet's chain, from the backend otherwise. */
+  balances: TokenBalances
   loading: boolean
 } {
   const { chainId: swapChainId } = useSwapAndLimitContext()
   const chainId = (chainIdParam ?? swapChainId) as InterfaceChainId | undefined
   const { entries, loading } = useXSwapTokenCurrencies(chainId, { enabled })
-  const { balanceMap } = useTokenBalances()
+  const { balanceMap: backendBalances } = useTokenBalances()
+  const account = useAccount()
+  // The backend knows neither the JOC chains nor testnet balances (x-gate-project/x-swap-ui#140), so the listed tokens
+  // are read on chain. Only the wallet's chain can be read this way.
+  const onWalletChain = enabled && chainId !== undefined && chainId === account.chainId
+  const currencies = useMemo(
+    () => (onWalletChain ? entries.map((entry) => entry.currency) : []),
+    [entries, onWalletChain],
+  )
+  const chainBalances = useCurrencyBalances(account.address, currencies)
+  const balanceMap = useMemo(() => {
+    const merged: TokenBalances = { ...backendBalances }
+    currencies.forEach((currency, i) => {
+      const amount = chainBalances[i]
+      if (amount) {
+        const key = currencyKey(currency)
+        merged[key] = { usdValue: merged[key]?.usdValue ?? 0, balance: Number(amount.toExact()) }
+      }
+    })
+    return merged
+  }, [backendBalances, chainBalances, currencies])
 
   const allCurrencyRows = useMemo(() => {
     const usdValue = (currency: Currency) => balanceMap[currencyKey(currency)]?.usdValue ?? 0
@@ -108,5 +133,5 @@ export function useXSwapCurrencySearchResults({
     ]
   }, [balanceMap, entries, otherSelectedCurrency, reachability, searchQuery])
 
-  return { allCurrencyRows, loading }
+  return { allCurrencyRows, balances: balanceMap, loading }
 }
