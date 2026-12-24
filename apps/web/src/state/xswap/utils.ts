@@ -2,7 +2,7 @@ import { Currency, NativeCurrency, Percent, Token } from '@uniswap/sdk-core'
 import { TESTNET_CHAIN_IDS } from 'constants/chains'
 import { WRAPPED_NATIVE_CURRENCY, nativeOnChain } from 'constants/tokens'
 import JSBI from 'jsbi'
-import { XSwapChain, XSwapQuote, XSwapRouteDestination, XSwapToken, XSwapTokenRef } from 'state/xswap/types'
+import { XSwapChain, XSwapOrder, XSwapQuote, XSwapRouteDestination, XSwapToken, XSwapTokenRef } from 'state/xswap/types'
 import { getAddress, isAddress, isAddressEqual, zeroAddress } from 'viem'
 
 /** The zero address is the native token on the wire, both ways. */
@@ -336,6 +336,21 @@ export function isSameXSwapAddress(a?: string, b?: string): boolean {
  */
 export function xswapQuoteRecipient(recipient?: string, swapper?: string): string | undefined {
   return recipient && !isSameXSwapAddress(recipient, swapper) ? recipient : undefined
+}
+
+/**
+ * The input to show for an order (x-swap-ui#142). An EXACT_OUTPUT order's `tokenIn.amount` is its `amountInMax`, which
+ * the swap only caps: what it spent once the tracker read it, else "up to" the maximum (`upTo`). An EXACT_INPUT order
+ * spends exactly its `tokenIn.amount`.
+ */
+export function xswapOrderInput(order: XSwapOrder): { amount: string; upTo: boolean } {
+  if (order.tradeType !== 'EXACT_OUTPUT') {
+    return { amount: order.tokenIn.amount, upTo: false }
+  }
+  if (order.actualInputAmount) {
+    return { amount: order.actualInputAmount, upTo: false }
+  }
+  return { amount: order.amountInMax ?? order.tokenIn.amount, upTo: true }
 }
 
 const XGATE_SCAN_URL = 'https://scan.x-gate.org'

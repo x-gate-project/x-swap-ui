@@ -61,8 +61,8 @@ ERC-20 swap starts with no allowance at all. The tests share that wallet and run
 
 Each test checks that the route details show `Uniswap v4` with the pool fee, that the order ends `Completed` within the
 5-minute budget, the approvals, signatures and router commands above, and the balances: at least the quoted minimum
-received (exactly the output for exact output), and for the native exact output that the unspent JOC came back. The
-log ends with a markdown table of the txs and orders. Below 1 XTA the V3 XTA/WJOCT pool pays more for XTA → JOC and the
+received (exactly the output for exact output), and for the native exact output that the unspent JOC came back and the
+order reports, and the tracker shows, the input spent (#142). The log ends with a markdown table of the txs and orders. Below 1 XTA the V3 XTA/WJOCT pool pays more for XTA → JOC and the
 route is not V4, hence the 1 XTA in `xta-joc`.
 
 ## Wallet funding

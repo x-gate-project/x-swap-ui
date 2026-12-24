@@ -4,7 +4,7 @@ import { t } from 'i18n'
 import { useMemo } from 'react'
 import { useXSwapChains, useXSwapOrderHistory, useXSwapTokenLookup } from 'state/xswap/hooks'
 import { XSwapOrder } from 'state/xswap/types'
-import { shortenXSwapHash, xswapQuoteRecipient, xswapTokenToCurrency } from 'state/xswap/utils'
+import { shortenXSwapHash, xswapOrderInput, xswapQuoteRecipient, xswapTokenToCurrency } from 'state/xswap/utils'
 import { TransactionStatus } from 'uniswap/src/data/graphql/uniswap-data-api/__generated__/types-and-hooks'
 import { InterfaceChainId } from 'uniswap/src/types/chains'
 
@@ -81,7 +81,10 @@ export function useXSwapActivities(account: string): { activities: ActivityMap; 
       const { tokenIn, tokenOut } = order
       const outAddress =
         order.status === 'FILLED_FALLBACK' && order.fallbackToken ? order.fallbackToken : tokenOut.address
-      const amountIn = formatXSwapTokenAmount(lookup, nativeSymbol, tokenIn.chainId, tokenIn.address, tokenIn.amount)
+      // EXACT_OUTPUT: what the swap spent once known, "up to" amountInMax until then (x-swap-ui#142).
+      const input = xswapOrderInput(order)
+      const spent = formatXSwapTokenAmount(lookup, nativeSymbol, tokenIn.chainId, tokenIn.address, input.amount)
+      const amountIn = input.upTo ? t('xswap.order.upTo', { amount: spent }) : spent
       const amountOut = formatXSwapTokenAmount(
         lookup,
         nativeSymbol,

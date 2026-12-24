@@ -281,8 +281,17 @@ export type XSwapOrder = {
   swapper: string
   /** Who the output goes to; the swapper unless the quote named another. Unset by an API older than #228. */
   recipient?: string
+  /** The quote request's type. Unset by an API older than x-swap-ui#142, whose orders are all EXACT_INPUT. */
+  tradeType?: 'EXACT_INPUT' | 'EXACT_OUTPUT'
+  /** EXACT_OUTPUT: `amount` is `amountInMax`, the most the swap may pull, not what it spent. Read it with `xswapOrderInput`. */
   tokenIn: { chainId: number; address: XSwapTokenRef; amount: string }
   tokenOut: { chainId: number; address: XSwapTokenRef }
+  /** EXACT_OUTPUT only: the quoted input. */
+  inputAmount?: string
+  /** EXACT_OUTPUT only: the most the swap may pull (a native input's change is swept back in the same tx). */
+  amountInMax?: string
+  /** EXACT_OUTPUT only: what the origin tx spent, once it is mined and the tracker read it. */
+  actualInputAmount?: string
   outputAmount: string
   minOutputAmount: string
   actualOutputAmount?: string
