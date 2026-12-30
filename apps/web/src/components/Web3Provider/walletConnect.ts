@@ -18,11 +18,13 @@ export interface WalletConnectConnector extends Connector {
 
 export const WC_PARAMS = {
   projectId: WALLET_CONNECT_PROJECT_ID,
+  // Wallets show this as the identity of the connected site. The app is served from more than one domain,
+  // so the URL must follow the current origin to match the domain that WalletConnect Verify sees.
   metadata: {
-    name: 'Uniswap',
-    description: 'Uniswap Interface',
-    url: 'https://app.uniswap.org',
-    icons: ['https://app.uniswap.org/favicon.png'],
+    name: 'X-Swap',
+    description: 'X-Swap Interface',
+    url: window.location.origin,
+    icons: [`${window.location.origin}/images/192x192_App_Icon.png`],
   },
   qrModalOptions: {
     themeVariables: {
